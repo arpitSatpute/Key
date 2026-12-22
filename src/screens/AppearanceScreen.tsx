@@ -6,19 +6,9 @@ import {
   ScrollView,
   TouchableOpacity,
   Switch,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  Palette,
-  Vibrate,
-  Sliders,
-  Type,
-  Maximize,
-  Sparkles,
-} from 'lucide-react-native';
 import { Header } from '../components/Header';
-import { SettingRow } from '../components/SettingRow';
 import { useKeyStore } from '../store/useKeyStore';
 import { AlertKey } from '../modules/AlertKey';
 import { ButtonShape, ButtonSize } from '../types';
@@ -41,7 +31,7 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
     <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
       <Header
         title="Appearance & Styling"
-        subtitle="Visual design, shapes & feedback"
+        subtitle="Key tab size, opacity & haptics"
         onBack={() => navigation.goBack()}
       />
 
@@ -52,7 +42,7 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
       >
         {/* Button Size Selection */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Button Size</Text>
+          <Text style={styles.sectionTitle}>Key Tab Size</Text>
           <View style={styles.pillRow}>
             {(['small', 'medium', 'large'] as ButtonSize[]).map((size) => (
               <TouchableOpacity
@@ -71,10 +61,10 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
                 >
                   {size.toUpperCase()}
                   {size === 'small'
-                    ? ' (42dp)'
+                    ? ' (20×42dp)'
                     : size === 'medium'
-                    ? ' (50dp)'
-                    : ' (58dp)'}
+                    ? ' (24×50dp)'
+                    : ' (28×58dp)'}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -83,7 +73,7 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
 
         {/* Button Shape Selection */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Button Geometry Shape</Text>
+          <Text style={styles.sectionTitle}>Edge Tab Geometry</Text>
           <View style={styles.pillRow}>
             {(['circle', 'rounded', 'pill'] as ButtonShape[]).map((shape) => (
               <TouchableOpacity
@@ -101,10 +91,10 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
                   ]}
                 >
                   {shape === 'circle'
-                    ? 'Circular'
+                    ? 'Capsule'
                     : shape === 'rounded'
-                    ? 'Rounded Square'
-                    : 'Pill'}
+                    ? 'Rounded Edge'
+                    : 'Bezel Pill'}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -114,7 +104,7 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
         {/* Transparency / Opacity */}
         <View style={styles.sectionCard}>
           <View style={styles.titleValRow}>
-            <Text style={styles.sectionTitle}>Overlay Transparency</Text>
+            <Text style={styles.sectionTitle}>Overlay Opacity</Text>
             <Text style={styles.valText}>
               {Math.round(config.opacity * 100)}%
             </Text>
@@ -142,42 +132,13 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
           </View>
         </View>
 
-        {/* Spacing */}
-        <View style={styles.sectionCard}>
-          <View style={styles.titleValRow}>
-            <Text style={styles.sectionTitle}>Button Spacing</Text>
-            <Text style={styles.valText}>{config.spacing} dp</Text>
-          </View>
-          <View style={styles.pillRow}>
-            {[6, 10, 14, 18, 22].map((sp) => (
-              <TouchableOpacity
-                key={sp}
-                style={[
-                  styles.pillOption,
-                  config.spacing === sp && styles.pillOptionActive,
-                ]}
-                onPress={() => updateConfig({ spacing: sp })}
-              >
-                <Text
-                  style={[
-                    styles.pillText,
-                    config.spacing === sp && styles.pillTextActive,
-                  ]}
-                >
-                  {sp} dp
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
         {/* Haptic Feedback Section */}
         <View style={styles.sectionCard}>
           <View style={styles.switchRow}>
-            <View>
+            <View style={{ flex: 1, marginRight: 12 }}>
               <Text style={styles.switchTitle}>Haptic Feedback</Text>
               <Text style={styles.switchDesc}>
-                Vibrate with tactile click on button press
+                Vibrate with tactile click on virtual keys and jog wheel ticks
               </Text>
             </View>
             <Switch
@@ -221,44 +182,12 @@ export const AppearanceScreen: React.FC<AppearanceScreenProps> = ({
           )}
         </View>
 
-        {/* Theme */}
+        {/* Design Language Info */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Application Theme</Text>
-          <View style={styles.pillRow}>
-            <TouchableOpacity
-              style={[
-                styles.pillOption,
-                config.theme === 'dark' && styles.pillOptionActive,
-              ]}
-              onPress={() => updateConfig({ theme: 'dark' })}
-            >
-              <Text
-                style={[
-                  styles.pillText,
-                  config.theme === 'dark' && styles.pillTextActive,
-                ]}
-              >
-                Deep Obsidian (Dark)
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.pillOption,
-                config.theme === 'light' && styles.pillOptionActive,
-              ]}
-              onPress={() => updateConfig({ theme: 'light' })}
-            >
-              <Text
-                style={[
-                  styles.pillText,
-                  config.theme === 'light' && styles.pillTextActive,
-                ]}
-              >
-                Titanium Light
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <Text style={styles.sectionTitle}>Monochrome Crystal Glass</Text>
+          <Text style={styles.switchDesc}>
+            All virtual keys and the attached jog wheel use a high-contrast transparent black crystal glass finish with crisp white edges for clear visibility over both dark and light apps.
+          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -346,6 +275,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: colors.textSecondary,
     marginTop: 2,
+    lineHeight: 16,
   },
   hapticTestRow: {
     marginTop: 14,
@@ -377,4 +307,3 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 });
-

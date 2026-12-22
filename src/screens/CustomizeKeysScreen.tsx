@@ -36,13 +36,16 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
   const { config, updateConfig, resetToDefaults } = useKeyStore();
 
   const [draftConfig, setDraftConfig] = useState<OverlayConfig>(config);
-  const [previousConfig] = useState<OverlayConfig>(config);
+  const [previousConfig, setPreviousConfig] = useState<OverlayConfig>(config);
   const [hasChanges, setHasChanges] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<KeyId>('power');
 
   useEffect(() => {
-    setDraftConfig(config);
-  }, [config]);
+    if (!hasChanges) {
+      setDraftConfig(config);
+      setPreviousConfig(config);
+    }
+  }, [config, hasChanges]);
 
   const handleKeyPositionChange = (keyId: KeyId, edge: 'left' | 'right', yPercent: number) => {
     setDraftConfig((prev) => {
@@ -68,6 +71,7 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
 
   const handleSave = async () => {
     await updateConfig(draftConfig);
+    setPreviousConfig(draftConfig);
     setHasChanges(false);
     Alert.alert(
       'Layout Saved',
@@ -86,6 +90,7 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
           style: 'destructive',
           onPress: async () => {
             setDraftConfig(DEFAULT_CONFIG);
+            setPreviousConfig(DEFAULT_CONFIG);
             await resetToDefaults();
             setHasChanges(false);
           },
@@ -102,15 +107,17 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
   const selectedKey = draftConfig.keys[selectedKeyId];
 
   const colorPresets = [
+    '#FFFFFF', // Monochrome White (Default)
+    '#E4E4E7', // Zinc Light
+    '#A1A1AA', // Zinc Muted
     '#EF4444', // Red
     '#06B6D4', // Cyan
     '#3B82F6', // Blue
-    '#6366F1', // Indigo
-    '#8B5CF6', // Purple
     '#F59E0B', // Amber
     '#10B981', // Emerald
-    '#EC4899', // Pink
   ];
+  const isLightColor = (hex: string) =>
+    hex === '#FFFFFF' || hex === '#E4E4E7' || hex === '#A1A1AA';
 
   const keyTabs: { id: KeyId; label: string; icon: any }[] = [
     { id: 'power', label: 'Power', icon: Power },
@@ -175,7 +182,7 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
                   <View
                     style={[
                       styles.tabDot,
-                      { backgroundColor: '#FFFFFF' },
+                      { backgroundColor: keyConf?.color || '#FFFFFF' },
                     ]}
                   />
                   <Icon size={14} color={isSelected ? '#FFFFFF' : '#71717A'} />
@@ -312,14 +319,14 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
               <Switch
                 value={selectedKey.enabled}
                 onValueChange={(val) => updateSelectedKey({ enabled: val })}
-                trackColor={{ false: '#334155', true: `${colors.primary}80` }}
-                thumbColor={selectedKey.enabled ? colors.primary : '#94A3B8'}
+                trackColor={{ false: '#27272A', true: '#FFFFFF' }}
+                thumbColor={selectedKey.enabled ? '#09090B' : '#71717A'}
               />
             </View>
 
             {/* Color Swatches */}
             <Text style={[styles.controlTitle, { marginTop: 16 }]}>
-              Key Accent Glow Color
+              Key Accent Border Color
             </Text>
             <View style={styles.colorRow}>
               {colorPresets.map((c) => {
@@ -334,7 +341,13 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
                     ]}
                     onPress={() => updateSelectedKey({ color: c })}
                   >
-                    {isSelected && <Check size={14} color="#FFF" strokeWidth={3} />}
+                    {isSelected && (
+                      <Check
+                        size={14}
+                        color={isLightColor(c) ? '#09090B' : '#FFFFFF'}
+                        strokeWidth={3}
+                      />
+                    )}
                   </TouchableOpacity>
                 );
               })}
@@ -348,7 +361,7 @@ export const CustomizeKeysScreen: React.FC<CustomizeKeysScreenProps> = ({
             style={[styles.actionBtn, styles.primaryBtn]}
             onPress={handleSave}
           >
-            <Save size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+            <Save size={18} color="#09090B" style={{ marginRight: 8 }} />
             <Text style={styles.primaryBtnText}>Save All Key Positions</Text>
           </TouchableOpacity>
 

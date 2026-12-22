@@ -17,9 +17,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import com.key.hardware.KeyActionDispatcher
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -35,6 +37,8 @@ class VolumeDialView(
     context: Context,
     private val actionDispatcher: KeyActionDispatcher,
     private var edge: String = "right", // "left" or "right"
+    private var hapticEnabled: Boolean = true,
+    private var overlayOpacity: Float = 0.9f,
     private val onClose: () -> Unit
 ) : View(context) {
 
@@ -121,9 +125,11 @@ class VolumeDialView(
     private var lastTouchAngle = 0f
     private var lastTouchY = 0f
     private var accumulatedAngle = 0f
-    private val degreesPerStep = 13f // Smooth rotary angle threshold per volume step
+    private val degreesPerStep = 13f
 
     private var scaleAnim = 0f
+    private var isDismissing = false
+    private var currentAnimator: ValueAnimator? = null
     private val autoDismissRunnable = Runnable { dismissWithAnimation() }
 
     init {
@@ -141,6 +147,22 @@ class VolumeDialView(
     fun setStream(stream: String) {
         this.streamType = stream
         refreshVolume()
+        resetAutoDismiss()
+        invalidate()
+    }
+
+    fun setAppearance(haptic: Boolean, opacity: Float) {
+        this.hapticEnabled = haptic
+        this.overlayOpacity = opacity.coerceIn(0.25f, 1.0f)
+        if (!isDismissing) {
+            alpha = scaleAnim * overlayOpacity
+        }
+        invalidate()
+    }
+
+    fun refreshFromSystem() {
+        refreshVolume()
+        resetAutoDismiss()
         invalidate()
     }
 
@@ -150,58 +172,78 @@ class VolumeDialView(
     }
 
     fun animateOpen() {
-        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+        isDismissing = false
+        currentAnimator?.cancel()
+        currentAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 220
             interpolator = OvershootInterpolator(1.15f)
             addUpdateListener {
                 scaleAnim = it.animatedValue as Float
-                alpha = scaleAnim
+                alpha = scaleAnim * overlayOpacity
                 invalidate()
             }
+            start()
         }
-        anim.start()
         resetAutoDismiss()
     }
 
     fun dismissWithAnimation() {
+        if (isDismissing) return
+        isDismissing = true
         mainHandler.removeCallbacks(autoDismissRunnable)
-        val anim = ValueAnimator.ofFloat(scaleAnim, 0f).apply {
+        currentAnimator?.cancel()
+        currentAnimator = ValueAnimator.ofFloat(scaleAnim, 0f).apply {
             duration = 160
             addUpdateListener {
                 scaleAnim = it.animatedValue as Float
-                alpha = scaleAnim
+                alpha = scaleAnim * overlayOpacity
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    onClose()
+                    if (isAttachedToWindow) {
+                        onClose()
+                    }
                 }
             })
+            start()
         }
-        anim.start()
     }
 
     private fun resetAutoDismiss() {
         mainHandler.removeCallbacks(autoDismissRunnable)
-        mainHandler.postDelayed(autoDismissRunnable, 3500)
+        if (!isDismissing) {
+            mainHandler.postDelayed(autoDismissRunnable, 3500)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        mainHandler.removeCallbacksAndMessages(null)
+        currentAnimator?.cancel()
+        currentAnimator = null
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            dismissWithAnimation()
+            return true
+        }
+
         val cx = if (edge == "right") width.toFloat() else 0f
         val cy = height / 2f
 
         val dx = event.x - cx
         val dy = event.y - cy
         val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-        val rOuter = width - dpToPx(6f)
+        val rOuter = min(width.toFloat(), height / 2f) - dpToPx(6f)
 
         val touchAngle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // If tapped well outside the semi-circle jog wheel, dismiss it
-                if (dist > rOuter + dpToPx(24f)) {
+                if (dist > rOuter + dpToPx(20f)) {
                     dismissWithAnimation()
                     return true
                 }
@@ -223,28 +265,29 @@ class VolumeDialView(
                 lastTouchAngle = touchAngle
                 lastTouchY = event.y
 
-                // On right edge, clockwise (increasing angle towards top) raises volume.
-                // On left edge, counter-clockwise (decreasing angle towards top) raises volume.
-                // Upward swipe (deltaY < 0) also raises volume naturally.
                 val effectiveRotary = if (edge == "right") deltaAngle else -deltaAngle
                 val effectiveVertical = -deltaY * 0.45f
                 val combinedDelta = effectiveRotary + effectiveVertical
 
                 accumulatedAngle += combinedDelta
 
-                if (Math.abs(accumulatedAngle) >= degreesPerStep) {
+                if (abs(accumulatedAngle) >= degreesPerStep) {
                     val steps = (accumulatedAngle / degreesPerStep).toInt()
                     accumulatedAngle -= steps * degreesPerStep
 
                     if (steps > 0) {
                         for (i in 0 until steps) {
                             currentVol = actionDispatcher.increaseVolume(streamType, showUi = false, step = 1)
-                            actionDispatcher.triggerHapticFeedback("tick")
+                            if (hapticEnabled) {
+                                actionDispatcher.triggerHapticFeedback("tick")
+                            }
                         }
                     } else if (steps < 0) {
-                        for (i in 0 until Math.abs(steps)) {
+                        for (i in 0 until abs(steps)) {
                             currentVol = actionDispatcher.decreaseVolume(streamType, showUi = false, step = 1)
-                            actionDispatcher.triggerHapticFeedback("tick")
+                            if (hapticEnabled) {
+                                actionDispatcher.triggerHapticFeedback("tick")
+                            }
                         }
                     }
                     invalidate()
@@ -268,11 +311,11 @@ class VolumeDialView(
         val cy = height / 2f
 
         canvas.save()
-        // Anchor scale animation to docked edge bezel
         canvas.scale(scaleAnim, scaleAnim, cx, cy)
 
-        val rOuter = width - dpToPx(6f)
-        val rTrack = width - dpToPx(16f)
+        // Ensure rOuter always fits vertically without top/bottom window clipping
+        val rOuter = min(width.toFloat(), height / 2f) - dpToPx(6f)
+        val rTrack = rOuter - dpToPx(10f)
 
         // 1. Draw Semi-Circular Translucent Background docked flush to bezel
         jogBgPath.reset()
@@ -292,8 +335,6 @@ class VolumeDialView(
         canvas.drawPath(jogBgPath, borderPaint)
 
         // 2. Volume Arc Calculation
-        // On Right: starts at 100° (bottom) and sweeps 160° clockwise up to 260° (top)
-        // On Left: starts at 80° (bottom) and sweeps -160° counter-clockwise up to -80°/280° (top)
         val startAngle = if (edge == "right") 100f else 80f
         val totalSweep = if (edge == "right") 160f else -160f
         val percent = (currentVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
@@ -301,10 +342,7 @@ class VolumeDialView(
 
         arcBounds.set(cx - rTrack, cy - rTrack, cx + rTrack, cy + rTrack)
 
-        // Draw track
         canvas.drawArc(arcBounds, startAngle, totalSweep, false, trackPaint)
-
-        // Draw active progress arc
         canvas.drawArc(arcBounds, startAngle, activeSweep, false, progressPaint)
 
         // 3. Graduated Precision Tick Marks (11 ticks from 0% to 100%)
@@ -344,16 +382,13 @@ class VolumeDialView(
     }
 
     private fun drawCenterInfo(canvas: Canvas, cx: Float, cy: Float) {
-        // Speaker icon
         val iconSize = dpToPx(13f)
         val iconY = cy - dpToPx(19f)
         drawSpeakerIcon(canvas, cx, iconY, iconSize)
 
-        // Volume Percentage
         val percentVal = ((currentVol.toFloat() / maxVol.toFloat()) * 100).roundToInt()
         canvas.drawText("$percentVal%", cx, cy + dpToPx(7f), textPercentPaint)
 
-        // Stream Label Badge
         val label = streamType.uppercase()
         canvas.drawText(label, cx, cy + dpToPx(22f), textLabelPaint)
     }
@@ -371,7 +406,6 @@ class VolumeDialView(
         }
         canvas.drawPath(bodyPath, speakerFillPaint)
 
-        // Sound wave arcs
         if (currentVol > 0) {
             val waveRect1 = RectF(cx + r * 0.1f, cy - r * 0.45f, cx + r * 0.6f, cy + r * 0.45f)
             canvas.drawArc(waveRect1, -60f, 120f, false, speakerPaint)

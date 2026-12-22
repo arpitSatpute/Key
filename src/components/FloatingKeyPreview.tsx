@@ -1,9 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   PanResponder,
+  PanResponderInstance,
   TouchableOpacity,
 } from 'react-native';
 import {
@@ -30,6 +31,17 @@ const KEY_HEIGHT = 40;
 const MIN_TOP = 40;
 const MAX_TOP = PREVIEW_HEIGHT - KEY_HEIGHT - 30;
 
+const KEY_DEFS: { id: KeyId; defaultEdge: 'left' | 'right'; defaultY: number }[] = [
+  { id: 'power', defaultEdge: 'right', defaultY: 0.18 },
+  { id: 'volume_up', defaultEdge: 'right', defaultY: 0.32 },
+  { id: 'volume_down', defaultEdge: 'right', defaultY: 0.46 },
+  { id: 'alert', defaultEdge: 'right', defaultY: 0.62 },
+];
+
+const getYPos = (yPercent: number) => {
+  return Math.max(MIN_TOP, Math.min(MAX_TOP, MIN_TOP + (MAX_TOP - MIN_TOP) * yPercent));
+};
+
 export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
   config,
   onKeyPositionChange,
@@ -42,15 +54,138 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
   const [dialVolume, setDialVolume] = useState(72); // 0 - 100%
   const [gestureFeedback, setGestureFeedback] = useState<string | null>(null);
 
-  const triggerFeedback = (text: string) => {
-    setGestureFeedback(text);
-    setTimeout(() => setGestureFeedback(null), 2400);
-  };
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestConfigRef = useRef(config);
+  latestConfigRef.current = config;
+  const onKeyPositionChangeRef = useRef(onKeyPositionChange);
+  onKeyPositionChangeRef.current = onKeyPositionChange;
+  const onSelectKeyRef = useRef(onSelectKey);
+  onSelectKeyRef.current = onSelectKey;
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
 
-  // Helper to calculate Y position from percent
-  const getYPos = (yPercent: number) => {
-    return Math.max(MIN_TOP, Math.min(MAX_TOP, MIN_TOP + (MAX_TOP - MIN_TOP) * yPercent));
-  };
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerFeedback = useCallback((text: string) => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    setGestureFeedback(text);
+    feedbackTimerRef.current = setTimeout(() => {
+      setGestureFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  const handlePreviewTap = useCallback(
+    (id: KeyId) => {
+      onSelectKeyRef.current?.(id);
+      if (id === 'power') {
+        triggerFeedback('Power: Tap → Lock Screen');
+      } else if (id === 'volume_up') {
+        setDialAttachedKey('volume_up');
+        setShowRotaryDial((prev) => !prev);
+        triggerFeedback('Vol+: Tap → Raise Vol + Attached Dial');
+      } else if (id === 'volume_down') {
+        setDialAttachedKey('volume_down');
+        setShowRotaryDial((prev) => !prev);
+        triggerFeedback('Vol-: Tap → Lower Vol + Attached Dial');
+      } else if (id === 'alert') {
+        triggerFeedback('Alert: Tap → Toggle Silent Mode');
+      }
+    },
+    [triggerFeedback]
+  );
+
+  const handlePreviewLongPress = useCallback(
+    (id: KeyId) => {
+      onSelectKeyRef.current?.(id);
+      if (id === 'power') {
+        triggerFeedback('Power: Hold → Virtual Power Menu');
+      } else if (id === 'volume_up') {
+        triggerFeedback('Vol+: Hold → Continuous Volume Repeat ▲▲');
+      } else if (id === 'volume_down') {
+        triggerFeedback('Vol-: Hold → Continuous Volume Repeat ▼▼');
+      } else if (id === 'alert') {
+        triggerFeedback('Alert: Hold → Trigger Alert Tone');
+      }
+    },
+    [triggerFeedback]
+  );
+
+  const dragStateRef = useRef<
+    Record<
+      KeyId,
+      {
+        startTop: number;
+        startCenterX: number;
+        didMove: boolean;
+      }
+    >
+  >({
+    power: { startTop: 0, startCenterX: PREVIEW_WIDTH - 10, didMove: false },
+    volume_up: { startTop: 0, startCenterX: PREVIEW_WIDTH - 10, didMove: false },
+    volume_down: { startTop: 0, startCenterX: PREVIEW_WIDTH - 10, didMove: false },
+    alert: { startTop: 0, startCenterX: PREVIEW_WIDTH - 10, didMove: false },
+  });
+
+  // Create stable PanResponders once so dragging never resets or teleports on re-render
+  const keyPanRespondersRef = useRef<Record<KeyId, PanResponderInstance> | null>(null);
+  if (!keyPanRespondersRef.current) {
+    const createKeyResponder = (id: KeyId, defaultEdge: 'left' | 'right', defaultY: number) =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => interactiveRef.current,
+        onMoveShouldSetPanResponder: (_, gs) =>
+          interactiveRef.current && (Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4),
+        onPanResponderGrant: () => {
+          const kc = latestConfigRef.current.keys[id];
+          const edge = kc?.edge || defaultEdge;
+          const yPercent = kc?.posYPercent ?? defaultY;
+          dragStateRef.current[id] = {
+            startTop: getYPos(yPercent),
+            startCenterX: edge === 'left' ? 10 : PREVIEW_WIDTH - 10,
+            didMove: false,
+          };
+          onSelectKeyRef.current?.(id);
+        },
+        onPanResponderMove: (_, gestureState) => {
+          if (!interactiveRef.current || !onKeyPositionChangeRef.current) return;
+          if (Math.abs(gestureState.dx) > 4 || Math.abs(gestureState.dy) > 4) {
+            dragStateRef.current[id].didMove = true;
+          }
+
+          const { startTop, startCenterX } = dragStateRef.current[id];
+          const boundedY = Math.max(MIN_TOP, Math.min(MAX_TOP, startTop + gestureState.dy));
+          const newYPercent = (boundedY - MIN_TOP) / (MAX_TOP - MIN_TOP);
+          const newEdge: 'left' | 'right' =
+            startCenterX + gestureState.dx < PREVIEW_WIDTH / 2 ? 'left' : 'right';
+
+          onKeyPositionChangeRef.current(
+            id,
+            newEdge,
+            Math.max(0.05, Math.min(0.95, newYPercent))
+          );
+        },
+        onPanResponderRelease: () => {
+          if (!dragStateRef.current[id].didMove) {
+            handlePreviewTap(id);
+          }
+        },
+      });
+
+    keyPanRespondersRef.current = {
+      power: createKeyResponder('power', 'right', 0.18),
+      volume_up: createKeyResponder('volume_up', 'right', 0.32),
+      volume_down: createKeyResponder('volume_down', 'right', 0.46),
+      alert: createKeyResponder('alert', 'right', 0.62),
+    };
+  }
 
   // Rotary Dial touch handler
   const dialPanResponder = useRef(
@@ -64,7 +199,7 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
     })
   ).current;
 
-  // SVG Arc calculation for rotary dial
+  // SVG Arc calculation supporting both clockwise & counter-clockwise sweeps cleanly
   const polarToCartesian = (centerX: number, centerY: number, radius: number, angleInDegrees: number) => {
     const angleInRadians = ((angleInDegrees - 90) * Math.PI) / 180.0;
     return {
@@ -74,18 +209,13 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
   };
 
   const describeArc = (x: number, y: number, radius: number, startAngle: number, endAngle: number) => {
+    if (Math.abs(endAngle - startAngle) < 0.5) return '';
     const start = polarToCartesian(x, y, radius, endAngle);
     const end = polarToCartesian(x, y, radius, startAngle);
-    const largeArcFlag = endAngle - startAngle <= 180 ? '0' : '1';
-    return ['M', start.x, start.y, 'A', radius, radius, 0, largeArcFlag, 0, end.x, end.y].join(' ');
+    const largeArcFlag = Math.abs(endAngle - startAngle) <= 180 ? '0' : '1';
+    const sweepFlag = endAngle >= startAngle ? '0' : '1';
+    return ['M', start.x, start.y, 'A', radius, radius, 0, largeArcFlag, sweepFlag, end.x, end.y].join(' ');
   };
-
-  const keyList: { id: KeyId; defaultEdge: 'left' | 'right'; defaultY: number }[] = [
-    { id: 'power', defaultEdge: 'right', defaultY: 0.18 },
-    { id: 'volume_up', defaultEdge: 'right', defaultY: 0.32 },
-    { id: 'volume_down', defaultEdge: 'right', defaultY: 0.46 },
-    { id: 'alert', defaultEdge: 'right', defaultY: 0.62 },
-  ];
 
   // Attached volume dial position (docked flush against phone edge bezel)
   const activeVolKeyConfig = config.keys[dialAttachedKey] || config.keys.volume_up;
@@ -93,7 +223,6 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
   const dialYPercent = activeVolKeyConfig.posYPercent ?? 0.32;
   const dialY = Math.max(30, Math.min(PREVIEW_HEIGHT - 120, getYPos(dialYPercent) + KEY_HEIGHT / 2 - 52));
 
-  // Edge Arc Semi-Circle Jog Wheel paths
   const arcRadius = 42;
   const jogW = 58;
   const jogH = 104;
@@ -112,21 +241,21 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
     ? describeArc(jogW, jogCy, arcRadius, 195, 195 + activeSweepDeg)
     : describeArc(0, jogCy, arcRadius, 165, 165 - activeSweepDeg);
 
+  // Reflect size/opacity in simulator
+  const previewTabWidth = config.buttonSize === 'small' ? 14 : config.buttonSize === 'large' ? 20 : 17;
+  const previewTabOpacity = Math.max(0.3, Math.min(1, config.opacity ?? 0.9));
+
   return (
     <View style={styles.wrapper}>
-      {/* Phone Mockup Frame */}
       <View style={styles.phoneFrame}>
-        {/* Dynamic Island */}
         <View style={styles.dynamicIsland} />
 
-        {/* Screen Content */}
         <View style={styles.screenContent}>
           <View style={styles.mockClock}>
             <Text style={styles.mockTimeText}>09:41</Text>
-            <Text style={styles.mockDateText}>Tuesday, November 10</Text>
+            <Text style={styles.mockDateText}>Virtual Hardware Keys</Text>
           </View>
 
-          {/* Gesture Live Feedback Toast */}
           {gestureFeedback && (
             <View style={styles.feedbackToast}>
               <Text style={styles.feedbackToastText}>{gestureFeedback}</Text>
@@ -141,34 +270,36 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
                 styles.jogWheelContainer,
                 {
                   top: dialY,
+                  opacity: previewTabOpacity,
                   [dialEdge === 'left' ? 'left' : 'right']: 0,
                 },
               ]}
             >
               <Svg width={jogW} height={jogH}>
-                {/* Translucent Semicircle Glass Background & Border (Monochrome B&W) */}
                 <SvgPath
                   d={bgSemiPath}
                   fill="rgba(0, 0, 0, 0.45)"
                   stroke="#FFFFFF"
                   strokeWidth="1.2"
                 />
-                {/* Outer Track Arc */}
-                <SvgPath
-                  d={trackArcPath}
-                  stroke="rgba(255, 255, 255, 0.20)"
-                  strokeWidth="4.5"
-                  strokeLinecap="round"
-                  fill="none"
-                />
-                {/* Active Crisp White Progress Arc */}
-                <SvgPath
-                  d={activeArcPath}
-                  stroke="#FFFFFF"
-                  strokeWidth="4.5"
-                  strokeLinecap="round"
-                  fill="none"
-                />
+                {trackArcPath !== '' && (
+                  <SvgPath
+                    d={trackArcPath}
+                    stroke="rgba(255, 255, 255, 0.20)"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                )}
+                {activeArcPath !== '' && (
+                  <SvgPath
+                    d={activeArcPath}
+                    stroke="#FFFFFF"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                )}
               </Svg>
 
               <View
@@ -179,7 +310,9 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
               >
                 <Volume2 size={12} color="#FFFFFF" />
                 <Text style={styles.dialPercentText}>{dialVolume}%</Text>
-                <Text style={styles.dialStreamLabel}>MEDIA</Text>
+                <Text style={styles.dialStreamLabel}>
+                  {(activeVolKeyConfig.stream || 'media').toUpperCase()}
+                </Text>
               </View>
 
               <TouchableOpacity
@@ -195,7 +328,7 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
           )}
 
           {/* INDEPENDENT SIDEBAR-TYPE KEYS */}
-          {keyList.map(({ id, defaultEdge, defaultY }) => {
+          {KEY_DEFS.map(({ id, defaultEdge, defaultY }) => {
             const keyConfig = config.keys[id];
             if (!keyConfig || keyConfig.enabled === false) return null;
 
@@ -203,23 +336,6 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
             const yPercent = keyConfig.posYPercent ?? defaultY;
             const topPos = getYPos(yPercent);
             const isSelected = selectedKeyId === id;
-
-            // PanResponder for each key to drag independently
-            const keyPanResponder = PanResponder.create({
-              onStartShouldSetPanResponder: () => interactive,
-              onMoveShouldSetPanResponder: () => interactive,
-              onPanResponderMove: (_, gestureState) => {
-                if (!interactive || !onKeyPositionChange) return;
-
-                const newY = topPos + gestureState.dy;
-                const boundedY = Math.max(MIN_TOP, Math.min(MAX_TOP, newY));
-                const newYPercent = (boundedY - MIN_TOP) / (MAX_TOP - MIN_TOP);
-
-                // Check edge flip
-                const newEdge = gestureState.moveX < PREVIEW_WIDTH / 2 ? 'left' : 'right';
-                onKeyPositionChange(id, newEdge, Math.max(0.05, Math.min(0.95, newYPercent)));
-              },
-            });
 
             const renderKeyIcon = () => {
               const iconColor = '#FFFFFF';
@@ -236,42 +352,35 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
               }
             };
 
-            const handlePress = () => {
-              onSelectKey?.(id);
+            const keyTabStyle = [
+              styles.sidebarKeyTab,
+              {
+                width: previewTabWidth,
+                opacity: previewTabOpacity,
+                borderColor: keyConfig.color || colors.primary,
+              },
+              edge === 'right' ? styles.tabDockedRight : styles.tabDockedLeft,
+              config.buttonShape === 'rounded' &&
+                (edge === 'right' ? styles.tabRoundedRight : styles.tabRoundedLeft),
+              isSelected && styles.tabSelected,
+            ];
 
-              if (id === 'power') {
-                triggerFeedback('Power: Tap → Lock Screen');
-              } else if (id === 'volume_up') {
-                setDialAttachedKey('volume_up');
-                setShowRotaryDial((prev) => !prev);
-                triggerFeedback('Vol+: Tap → Raise Vol + Attached Dial');
-              } else if (id === 'volume_down') {
-                setDialAttachedKey('volume_down');
-                setShowRotaryDial((prev) => !prev);
-                triggerFeedback('Vol-: Tap → Lower Vol + Attached Dial');
-              } else if (id === 'alert') {
-                triggerFeedback('Alert: Tap → Toggle Silent Mode');
-              }
-            };
-
-            const handleLongPress = () => {
-              onSelectKey?.(id);
-
-              if (id === 'power') {
-                triggerFeedback('Power: Hold → Android Power Menu');
-              } else if (id === 'volume_up') {
-                triggerFeedback('Vol+: Hold → Continuous Volume Repeat ▲▲');
-              } else if (id === 'volume_down') {
-                triggerFeedback('Vol-: Hold → Continuous Volume Repeat ▼▼');
-              } else if (id === 'alert') {
-                triggerFeedback('Alert: Hold → Trigger Alert Tone');
-              }
-            };
+            const innerTab = (
+              <>
+                <View
+                  style={[
+                    styles.gripLine,
+                    edge === 'right' ? styles.gripRight : styles.gripLeft,
+                  ]}
+                />
+                <View style={styles.iconContainer}>{renderKeyIcon()}</View>
+              </>
+            );
 
             return (
               <View
                 key={id}
-                {...(interactive ? keyPanResponder.panHandlers : {})}
+                {...(interactive ? keyPanRespondersRef.current![id].panHandlers : {})}
                 style={[
                   styles.independentKeyWrapper,
                   {
@@ -280,34 +389,23 @@ export const FloatingKeyPreview: React.FC<FloatingKeyPreviewProps> = ({
                   },
                 ]}
               >
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={handlePress}
-                  onLongPress={handleLongPress}
-                  delayLongPress={400}
-                  style={[
-                    styles.sidebarKeyTab,
-                    edge === 'right' ? styles.tabDockedRight : styles.tabDockedLeft,
-                    { borderColor: keyConfig.color || colors.primary },
-                    isSelected && styles.tabSelected,
-                  ]}
-                >
-                  {/* Grip Bezel Line */}
-                  <View
-                    style={[
-                      styles.gripLine,
-                      edge === 'right' ? styles.gripRight : styles.gripLeft,
-                    ]}
-                  />
-
-                  {/* Centered Key Icon */}
-                  <View style={styles.iconContainer}>{renderKeyIcon()}</View>
-                </TouchableOpacity>
+                {interactive ? (
+                  <View style={keyTabStyle}>{innerTab}</View>
+                ) : (
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => handlePreviewTap(id)}
+                    onLongPress={() => handlePreviewLongPress(id)}
+                    delayLongPress={400}
+                    style={keyTabStyle}
+                  >
+                    {innerTab}
+                  </TouchableOpacity>
+                )}
               </View>
             );
           })}
 
-          {/* Home indicator bar at bottom */}
           <View style={styles.homeIndicator} />
         </View>
       </View>
@@ -416,6 +514,14 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 2,
     borderBottomLeftRadius: 2,
     paddingLeft: 1,
+  },
+  tabRoundedRight: {
+    borderTopLeftRadius: 5,
+    borderBottomLeftRadius: 5,
+  },
+  tabRoundedLeft: {
+    borderTopRightRadius: 5,
+    borderBottomRightRadius: 5,
   },
   tabSelected: {
     borderWidth: 1.8,

@@ -20,6 +20,14 @@ class AlertKeyModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
 
     override fun getName(): String = "AlertKeyModule"
 
+    private fun getOptionalString(params: ReadableMap?, key: String, default: String): String {
+        return if (params != null && params.hasKey(key) && !params.isNull(key)) {
+            params.getString(key) ?: default
+        } else {
+            default
+        }
+    }
+
     @ReactMethod
     fun executeAlertAction(action: String, params: ReadableMap?, promise: Promise) {
         try {
@@ -37,28 +45,28 @@ class AlertKeyModule(reactContext: ReactApplicationContext) : ReactContextBaseJa
                     promise.resolve(result)
                 }
                 "play_sound" -> {
-                    val soundType = params?.getString("soundType") ?: "beep"
+                    val soundType = getOptionalString(params, "soundType", "beep")
                     actionDispatcher.playAlertSound(soundType)
                     promise.resolve(true)
                 }
                 "custom_notification" -> {
-                    val title = params?.getString("title") ?: "Virtual Key Alert"
-                    val message = params?.getString("message") ?: "Alert triggered"
+                    val title = getOptionalString(params, "title", "Virtual Key Alert")
+                    val message = getOptionalString(params, "message", "Alert triggered")
                     actionDispatcher.sendCustomNotification(title, message)
                     promise.resolve(true)
                 }
                 "launch_app" -> {
-                    val packageName = params?.getString("packageName") ?: ""
+                    val packageName = getOptionalString(params, "packageName", "")
                     val success = actionDispatcher.launchApp(packageName)
                     promise.resolve(success)
                 }
                 "emergency_dial" -> {
-                    val number = params?.getString("phoneNumber") ?: "911"
+                    val number = getOptionalString(params, "phoneNumber", "911")
                     val success = actionDispatcher.triggerEmergencyShortcut(number)
                     promise.resolve(success)
                 }
                 "trigger_haptic" -> {
-                    val type = params?.getString("type") ?: "click"
+                    val type = getOptionalString(params, "type", "click")
                     actionDispatcher.triggerHapticFeedback(type)
                     promise.resolve(true)
                 }

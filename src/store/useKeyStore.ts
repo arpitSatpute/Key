@@ -84,6 +84,21 @@ export const DEFAULT_CONFIG: OverlayConfig = {
   },
 };
 
+export function mergeOverlayConfig(saved: Partial<OverlayConfig> | null | undefined): OverlayConfig {
+  if (!saved) return DEFAULT_CONFIG;
+  const savedKeys = saved.keys || ({} as Partial<OverlayConfig['keys']>);
+  return {
+    ...DEFAULT_CONFIG,
+    ...saved,
+    keys: {
+      power: { ...DEFAULT_CONFIG.keys.power, ...(savedKeys.power || {}) },
+      volume_up: { ...DEFAULT_CONFIG.keys.volume_up, ...(savedKeys.volume_up || {}) },
+      volume_down: { ...DEFAULT_CONFIG.keys.volume_down, ...(savedKeys.volume_down || {}) },
+      alert: { ...DEFAULT_CONFIG.keys.alert, ...(savedKeys.alert || {}) },
+    },
+  };
+}
+
 interface KeyStoreState {
   isOverlayActive: boolean;
   isLoading: boolean;
@@ -92,6 +107,8 @@ interface KeyStoreState {
 
   // Actions
   loadInitialData: () => Promise<void>;
+  syncFromNative: () => Promise<void>;
+  applyNativeConfigUpdate: (rawConfig: Partial<OverlayConfig>) => void;
   refreshPermissions: () => Promise<void>;
   toggleOverlayService: () => Promise<boolean>;
   updateConfig: (patch: Partial<OverlayConfig>) => Promise<void>;
@@ -108,7 +125,6 @@ export const useKeyStore = create<KeyStoreState>((set, get) => ({
   permissions: {
     overlay: false,
     deviceAdmin: false,
-    accessibility: false,
     notificationPolicy: false,
     notifications: false,
     batteryOptimizationIgnored: false,
@@ -127,13 +143,35 @@ export const useKeyStore = create<KeyStoreState>((set, get) => ({
       set({
         permissions: perms,
         isOverlayActive: running,
-        config: savedConfig ? { ...DEFAULT_CONFIG, ...savedConfig } : DEFAULT_CONFIG,
+        config: mergeOverlayConfig(savedConfig),
         isLoading: false,
       });
     } catch (e) {
       console.warn('Error loading initial store data', e);
       set({ isLoading: false });
     }
+  },
+
+  syncFromNative: async () => {
+    try {
+      const [perms, running, savedConfig] = await Promise.all([
+        Permissions.getAllPermissionsStatus(),
+        FloatingKeys.isOverlayRunning(),
+        FloatingKeys.getOverlayConfiguration(),
+      ]);
+
+      set({
+        permissions: perms,
+        isOverlayActive: running,
+        config: mergeOverlayConfig(savedConfig),
+      });
+    } catch (e) {
+      console.warn('Error syncing state from native', e);
+    }
+  },
+
+  applyNativeConfigUpdate: (rawConfig: Partial<OverlayConfig>) => {
+    set({ config: mergeOverlayConfig(rawConfig) });
   },
 
   refreshPermissions: async () => {
@@ -147,31 +185,35 @@ export const useKeyStore = create<KeyStoreState>((set, get) => ({
 
   toggleOverlayService: async () => {
     const { isOverlayActive, permissions, config } = get();
-    if (isOverlayActive) {
-      const stopped = await FloatingKeys.stopOverlay();
-      if (stopped) {
-        set({ isOverlayActive: false });
-        return true;
-      }
-      return false;
-    } else {
-      if (!permissions.overlay) {
+    try {
+      if (isOverlayActive) {
+        const stopped = await FloatingKeys.stopOverlay();
+        if (stopped) {
+          set({ isOverlayActive: false });
+          return true;
+        }
+        return false;
+      } else {
+        if (!permissions.overlay) {
+          return false;
+        }
+        await FloatingKeys.updateOverlayConfiguration(config);
+        const started = await FloatingKeys.startOverlay();
+        if (started) {
+          set({ isOverlayActive: true });
+          return true;
+        }
         return false;
       }
-      // Ensure latest config is set before starting
-      await FloatingKeys.updateOverlayConfiguration(config);
-      const started = await FloatingKeys.startOverlay();
-      if (started) {
-        set({ isOverlayActive: true });
-        return true;
-      }
+    } catch (e) {
+      console.warn('Error toggling overlay service', e);
       return false;
     }
   },
 
   updateConfig: async (patch: Partial<OverlayConfig>) => {
     const current = get().config;
-    const updated = { ...current, ...patch };
+    const updated = mergeOverlayConfig({ ...current, ...patch });
     set({ config: updated });
     await FloatingKeys.updateOverlayConfiguration(updated);
   },
@@ -213,4 +255,3 @@ export const useKeyStore = create<KeyStoreState>((set, get) => ({
     await FloatingKeys.updateOverlayConfiguration(updated);
   },
 }));
-

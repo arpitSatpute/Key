@@ -1,6 +1,5 @@
-import { useKeyStore, DEFAULT_CONFIG } from '../src/store/useKeyStore';
+import { useKeyStore, DEFAULT_CONFIG, mergeOverlayConfig } from '../src/store/useKeyStore';
 import { FloatingKeys } from '../src/modules/FloatingKeys';
-import { Permissions } from '../src/modules/Permissions';
 
 jest.mock('../src/modules/FloatingKeys', () => ({
   FloatingKeys: {
@@ -18,7 +17,6 @@ jest.mock('../src/modules/Permissions', () => ({
     getAllPermissionsStatus: jest.fn().mockResolvedValue({
       overlay: true,
       deviceAdmin: true,
-      accessibility: true,
       notificationPolicy: true,
       notifications: true,
       batteryOptimizationIgnored: true,
@@ -35,7 +33,6 @@ describe('useKeyStore', () => {
       permissions: {
         overlay: true,
         deviceAdmin: true,
-        accessibility: true,
         notificationPolicy: true,
         notifications: true,
         batteryOptimizationIgnored: true,
@@ -104,6 +101,32 @@ describe('useKeyStore', () => {
     expect(useKeyStore.getState().config.edge).toBe('right');
     expect(useKeyStore.getState().config.buttonSize).toBe('medium');
     expect(FloatingKeys.resetOverlayConfiguration).toHaveBeenCalled();
+  });
+
+  test('updates individual key position without affecting sibling keys', async () => {
+    const { updateKeyPosition } = useKeyStore.getState();
+    await updateKeyPosition('volume_up', 'left', 0.25);
+
+    const { keys } = useKeyStore.getState().config;
+    expect(keys.volume_up.edge).toBe('left');
+    expect(keys.volume_up.posYPercent).toBe(0.25);
+    expect(keys.power.edge).toBe('right');
+    expect(keys.power.posYPercent).toBe(0.18);
+    expect(FloatingKeys.updateOverlayConfiguration).toHaveBeenCalledTimes(1);
+  });
+
+  test('deep-merges partial native configuration safely', () => {
+    const merged = mergeOverlayConfig({
+      opacity: 0.6,
+      keys: {
+        power: { ...DEFAULT_CONFIG.keys.power, edge: 'left', posYPercent: 0.3 },
+      } as any,
+    });
+
+    expect(merged.opacity).toBe(0.6);
+    expect(merged.keys.power.edge).toBe('left');
+    expect(merged.keys.volume_up.id).toBe('volume_up');
+    expect(merged.keys.alert.emergencyNumber).toBe('911');
   });
 });
 

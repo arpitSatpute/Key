@@ -18,9 +18,6 @@ import {
   Check,
   Shield,
   Play,
-  Phone,
-  Sliders,
-  Sparkles,
   Disc,
 } from 'lucide-react-native';
 import { Header } from '../components/Header';
@@ -29,7 +26,7 @@ import { PowerKey } from '../modules/PowerKey';
 import { VolumeKey } from '../modules/VolumeKey';
 import { AlertKey } from '../modules/AlertKey';
 import { FloatingKeys } from '../modules/FloatingKeys';
-import { KeyId, IndividualKeyConfig, AudioStream } from '../types';
+import { KeyId, AudioStream } from '../types';
 import { colors } from '../theme/colors';
 
 interface KeySettingsScreenProps {
@@ -44,11 +41,17 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
   const initialKeyId: KeyId = route?.params?.keyId || 'power';
   const [selectedKeyId, setSelectedKeyId] = useState<KeyId>(initialKeyId);
 
-  const { config, updateKey } = useKeyStore();
+  const { config, isOverlayActive, updateKey } = useKeyStore();
   const currentKey = config.keys[selectedKeyId];
 
   const [currentVol, setCurrentVol] = useState<number>(7);
   const [maxVol, setMaxVol] = useState<number>(15);
+
+  useEffect(() => {
+    if (route?.params?.keyId) {
+      setSelectedKeyId(route.params.keyId);
+    }
+  }, [route?.params?.keyId]);
 
   useEffect(() => {
     if (selectedKeyId === 'volume_up' || selectedKeyId === 'volume_down') {
@@ -79,8 +82,8 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
         const locked = await PowerKey.lockScreen();
         if (!locked) {
           Alert.alert(
-            'Permission Required',
-            'Locking screen requires Device Administrator or Virtual Key Accessibility Service.',
+            'Device Admin Required',
+            'Locking screen requires Device Administrator permission (no Accessibility menu required).',
             [
               { text: 'Cancel', style: 'cancel' },
               {
@@ -122,8 +125,8 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
         const opened = await PowerKey.openPowerMenu();
         if (!opened) {
           Alert.alert(
-            'Accessibility Service Required',
-            'Opening Android Power Dialog requires Virtual Key Accessibility Service.',
+            'Overlay Permission Required',
+            'Opening the Virtual Power Menu requires Display over other apps permission.',
             [
               { text: 'Cancel', style: 'cancel' },
               {
@@ -184,7 +187,7 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
             >
               <Icon
                 size={16}
-                color={isActive ? '#FFFFFF' : colors.textSecondary}
+                color={isActive ? '#09090B' : colors.textSecondary}
               />
               <Text
                 style={[
@@ -242,17 +245,18 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
             delayLongPress={400}
             activeOpacity={0.7}
           >
-            <Play size={14} color="#FFF" style={{ marginRight: 4 }} />
+            <Play size={14} color="#09090B" style={{ marginRight: 4 }} />
             <Text style={styles.testBtnText}>Tap / Hold</Text>
           </TouchableOpacity>
         </View>
 
         {/* Color Presets */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Button Color</Text>
+          <Text style={styles.cardTitle}>Button Border Color</Text>
           <View style={styles.colorRow}>
             {colorPresets.map((c) => {
               const isSelected = currentKey.color === c;
+              const isLight = c === '#FFFFFF' || c === '#E4E4E7' || c === '#A1A1AA';
               return (
                 <TouchableOpacity
                   key={c}
@@ -263,7 +267,13 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
                   ]}
                   onPress={() => updateKey(selectedKeyId, { color: c })}
                 >
-                  {isSelected && <Check size={14} color="#FFF" strokeWidth={3} />}
+                  {isSelected && (
+                    <Check
+                      size={14}
+                      color={isLight ? '#09090B' : '#FFFFFF'}
+                      strokeWidth={3}
+                    />
+                  )}
                 </TouchableOpacity>
               );
             })}
@@ -378,10 +388,10 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
             <View style={styles.infoBox}>
               <Shield size={16} color={colors.primary} style={{ marginRight: 8 }} />
               <Text style={styles.infoBoxText}>
-                Android Architecture Note: Screen locking uses Device Administrator
-                or AccessibilityService. Power Dialog requires Accessibility Service.
-                Third-party apps cannot reboot or physically wake hardware without
-                privileged OS root.
+                Accessibility-Free Compatibility: Screen locking uses Android Device
+                Administrator (force-lock), and Power Menu launches our floating glass
+                Virtual Power Menu (Lock, Sound Mode, Flashlight, Volume Dial, Emergency)
+                — keeping all banking, UPI, and protected apps working hassle-free.
               </Text>
             </View>
           </>
@@ -602,7 +612,16 @@ export const KeySettingsScreen: React.FC<KeySettingsScreenProps> = ({
                 </View>
                 <TouchableOpacity
                   style={styles.testBtn}
-                  onPress={() => FloatingKeys.toggleVolumeDial()}
+                  onPress={() => {
+                    if (!isOverlayActive) {
+                      Alert.alert(
+                        'Overlay Inactive',
+                        'Turn on Floating Hardware Keys on the Dashboard to test the on-screen Rotary Volume Dial.'
+                      );
+                      return;
+                    }
+                    FloatingKeys.toggleVolumeDial();
+                  }}
                 >
                   <Text style={styles.testBtnText}>Test Dial</Text>
                 </TouchableOpacity>
@@ -828,7 +847,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   tabItemActive: {
-    backgroundColor: colors.primary,
+    backgroundColor: '#FFFFFF',
   },
   tabLabel: {
     fontSize: 12,
@@ -837,7 +856,7 @@ const styles = StyleSheet.create({
     marginLeft: 6,
   },
   tabLabelActive: {
-    color: '#FFFFFF',
+    color: '#09090B',
     fontWeight: '700',
   },
   scrollView: {
@@ -881,13 +900,13 @@ const styles = StyleSheet.create({
   testBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: '#FFFFFF',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 8,
   },
   testBtnText: {
-    color: '#FFF',
+    color: '#09090B',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -981,8 +1000,8 @@ const styles = StyleSheet.create({
     borderColor: colors.surfaceBorderLight,
   },
   pillOptionActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primaryLight,
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
   },
   pillText: {
     fontSize: 12,
@@ -990,7 +1009,7 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   pillTextActive: {
-    color: '#FFFFFF',
+    color: '#09090B',
     fontWeight: '700',
   },
   titleValRow: {

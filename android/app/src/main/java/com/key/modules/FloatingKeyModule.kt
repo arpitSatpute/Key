@@ -4,18 +4,48 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
-import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.key.preferences.KeyPreferences
 import com.key.services.FloatingKeyService
 import org.json.JSONObject
+import java.lang.ref.WeakReference
 
 class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
 
+    companion object {
+        private var reactContextRef: WeakReference<ReactApplicationContext>? = null
+
+        fun emitConfigUpdated(configJson: String) {
+            val ctx = reactContextRef?.get() ?: return
+            if (ctx.hasActiveReactInstance()) {
+                try {
+                    ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                        .emit("onOverlayConfigChanged", configJson)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    init {
+        reactContextRef = WeakReference(reactContext)
+    }
+
     override fun getName(): String = "FloatingKeyModule"
+
+    @ReactMethod
+    fun addListener(eventName: String) {
+        // Required for React Native NativeEventEmitter compatibility
+    }
+
+    @ReactMethod
+    fun removeListeners(count: Int) {
+        // Required for React Native NativeEventEmitter compatibility
+    }
 
     @ReactMethod
     fun startOverlay(promise: Promise) {
@@ -50,10 +80,12 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
             val context = reactApplicationContext
             KeyPreferences.setOverlayEnabled(context, false)
 
-            val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
-                action = FloatingKeyService.ACTION_STOP
+            if (FloatingKeyService.isRunning || FloatingKeyService.instance != null) {
+                val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
+                    action = FloatingKeyService.ACTION_STOP
+                }
+                context.stopService(serviceIntent)
             }
-            context.startService(serviceIntent)
 
             promise.resolve(true)
         } catch (e: Exception) {
@@ -64,8 +96,7 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
     @ReactMethod
     fun isOverlayRunning(promise: Promise) {
         try {
-            val running = FloatingKeyService.isRunning
-            promise.resolve(running)
+            promise.resolve(FloatingKeyService.isRunning)
         } catch (e: Exception) {
             promise.reject("STATUS_ERROR", e.message, e)
         }
@@ -74,6 +105,10 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
     @ReactMethod
     fun showOverlay(promise: Promise) {
         try {
+            if (!FloatingKeyService.isRunning || FloatingKeyService.instance == null) {
+                promise.resolve(false)
+                return
+            }
             val context = reactApplicationContext
             val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
                 action = FloatingKeyService.ACTION_SHOW
@@ -88,6 +123,10 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
     @ReactMethod
     fun hideOverlay(promise: Promise) {
         try {
+            if (!FloatingKeyService.isRunning || FloatingKeyService.instance == null) {
+                promise.resolve(false)
+                return
+            }
             val context = reactApplicationContext
             val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
                 action = FloatingKeyService.ACTION_HIDE
@@ -102,6 +141,10 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
     @ReactMethod
     fun toggleOverlay(promise: Promise) {
         try {
+            if (!FloatingKeyService.isRunning || FloatingKeyService.instance == null) {
+                promise.resolve(false)
+                return
+            }
             val context = reactApplicationContext
             val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
                 action = FloatingKeyService.ACTION_TOGGLE_VISIBILITY
@@ -116,6 +159,10 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
     @ReactMethod
     fun toggleVolumeDial(promise: Promise) {
         try {
+            if (!FloatingKeyService.isRunning || FloatingKeyService.instance == null) {
+                promise.resolve(false)
+                return
+            }
             val context = reactApplicationContext
             val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
                 action = FloatingKeyService.ACTION_TOGGLE_VOLUME_DIAL
@@ -133,17 +180,11 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
             val context = reactApplicationContext
             KeyPreferences.saveConfigJson(context, configJson)
 
-            // Notify active service if running
+            // Only push live updates if the overlay service is actively running
             val service = FloatingKeyService.instance
             if (service != null && FloatingKeyService.isRunning) {
                 val json = JSONObject(configJson)
                 service.updateConfig(json)
-            } else {
-                val serviceIntent = Intent(context, FloatingKeyService::class.java).apply {
-                    action = FloatingKeyService.ACTION_UPDATE_CONFIG
-                    putExtra("config", configJson)
-                }
-                context.startService(serviceIntent)
             }
 
             promise.resolve(true)
@@ -180,5 +221,23 @@ class FloatingKeyModule(reactContext: ReactApplicationContext) : ReactContextBas
             promise.reject("RESET_ERROR", e.message, e)
         }
     }
-}
 
+    @ReactMethod
+    fun getBootAutoStartEnabled(promise: Promise) {
+        try {
+            promise.resolve(KeyPreferences.isBootAutoStartEnabled(reactApplicationContext))
+        } catch (e: Exception) {
+            promise.reject("BOOT_PREF_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun setBootAutoStartEnabled(enabled: Boolean, promise: Promise) {
+        try {
+            KeyPreferences.setBootAutoStartEnabled(reactApplicationContext, enabled)
+            promise.resolve(enabled)
+        } catch (e: Exception) {
+            promise.reject("BOOT_PREF_ERROR", e.message, e)
+        }
+    }
+}

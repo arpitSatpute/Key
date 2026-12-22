@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback } from 'react';
+import React, { useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Layers,
-  Power,
   Shield,
   BellOff,
   Bell,
@@ -55,8 +54,8 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
       const locked = await PowerKey.lockScreen();
       if (!locked) {
         Alert.alert(
-          'Lock Screen',
-          'Lock screen requires Device Administrator or Virtual Key Accessibility Service.'
+          'Device Admin Required',
+          'Lock screen requires Device Administrator permission to be enabled below.'
         );
       }
     } catch (e: any) {
@@ -69,8 +68,8 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
       const opened = await PowerKey.openPowerMenu();
       if (!opened) {
         Alert.alert(
-          'Power Menu',
-          'Power Menu requires Virtual Key Accessibility Service to be active.'
+          'Overlay Required',
+          'Virtual Power Menu requires Display Over Other Apps permission.'
         );
       }
     } catch (e: any) {
@@ -107,12 +106,11 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Privacy & Transparency Banner */}
+        {/* Privacy & Accessibility-Free Compatibility Banner */}
         <View style={styles.privacyBanner}>
           <Info size={18} color={colors.primary} style={{ marginRight: 10 }} />
           <Text style={styles.privacyText}>
-            Virtual Hardware Keys operates entirely offline. No user data, keystrokes,
-            or screen contents are collected or transmitted.
+            100% Accessibility-Free &amp; Offline: Key never uses the Android Accessibility menu, keeping banking, UPI, payment, and protected apps working hassle-free.
           </Text>
         </View>
 
@@ -120,29 +118,19 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
         <PermissionItem
           icon={<Layers size={20} color={colors.primary} />}
           title="Display Over Other Apps"
-          description="Allows virtual hardware keys to float above apps, games, browsers, and home screen."
+          description="Allows virtual hardware keys, the volume jog wheel, and the Virtual Power Menu to float above apps and home screen."
           badgeType="critical"
           isGranted={permissions.overlay}
           onEnable={() => Permissions.requestOverlayPermission()}
-        />
-
-        {/* 2. Accessibility Service */}
-        <PermissionItem
-          icon={<Power size={20} color={colors.keys.power} />}
-          title="Virtual Key Accessibility Service"
-          description="Enables the Virtual Power Key to trigger the system Power Menu dialog and lock the screen on Android 9+. Does NOT inspect screen content or read keystrokes."
-          badgeType="recommended"
-          isGranted={permissions.accessibility}
-          onEnable={() => Permissions.openAccessibilitySettings()}
           onTest={handleTestPowerMenu}
           testLabel="Test Power Menu"
         />
 
-        {/* 3. Device Administrator */}
+        {/* 2. Device Administrator */}
         <PermissionItem
           icon={<Shield size={20} color={colors.warning} />}
           title="Device Administrator"
-          description="Enables native screen locking on Android versions without accessibility. Requests only the force-lock policy."
+          description="Enables instant one-tap screen locking via Android DevicePolicyManager without using the Accessibility menu. Requests only the force-lock policy."
           badgeType="recommended"
           isGranted={permissions.deviceAdmin}
           onEnable={() => Permissions.requestDeviceAdmin()}

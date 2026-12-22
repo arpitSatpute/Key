@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback } from 'react';
+import React, { useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,14 +16,10 @@ import {
   Shield,
   Palette,
   Settings,
-  Sparkles,
   Lock,
   Volume2,
   Volume1,
   Bell,
-  Play,
-  RotateCcw,
-  Disc,
 } from 'lucide-react-native';
 import { Header } from '../components/Header';
 import { StatusBadge } from '../components/StatusBadge';
@@ -44,11 +40,11 @@ interface DashboardScreenProps {
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
   const {
     isOverlayActive,
-    isLoading,
     permissions,
     config,
     loadInitialData,
-    refreshPermissions,
+    syncFromNative,
+    applyNativeConfigUpdate,
     toggleOverlayService,
     toggleKey,
   } = useKeyStore();
@@ -56,17 +52,23 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) 
   useEffect(() => {
     loadInitialData();
 
-    // Refresh permissions when returning to app
+    // Listen to live position changes when user drags keys on screen
+    const unsubscribeConfig = FloatingKeys.subscribeToConfigChanges((updatedConfig) => {
+      applyNativeConfigUpdate(updatedConfig);
+    });
+
+    // Refresh permissions, running state & native config when returning to app
     const subscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
-        refreshPermissions();
+        syncFromNative();
       }
     });
 
     return () => {
+      unsubscribeConfig();
       subscription.remove();
     };
-  }, [loadInitialData, refreshPermissions]);
+  }, [loadInitialData, syncFromNative, applyNativeConfigUpdate]);
 
   const handleToggleOverlay = async () => {
     if (!permissions.overlay) {
@@ -98,8 +100,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) 
       const locked = await PowerKey.lockScreen();
       if (!locked) {
         Alert.alert(
-          'Lock Screen Required Permission',
-          'Lock screen requires Device Administrator or Virtual Key Accessibility Service.',
+          'Device Admin Required',
+          'Lock screen requires Device Administrator permission (Accessibility menu is not needed).',
           [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -116,16 +118,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) 
 
   const handleTestVolUp = async () => {
     await VolumeKey.increaseVolume('media', true, 1);
-    if (isOverlayActive) {
-      await FloatingKeys.toggleVolumeDial();
-    }
   };
 
   const handleTestVolDown = async () => {
     await VolumeKey.decreaseVolume('media', true, 1);
-    if (isOverlayActive) {
-      await FloatingKeys.toggleVolumeDial();
-    }
   };
 
   const handleTestPowerMenu = async () => {
@@ -133,8 +129,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) 
       const opened = await PowerKey.openPowerMenu();
       if (!opened) {
         Alert.alert(
-          'Accessibility Required',
-          'Opening the Android Power Dialog requires Virtual Key Accessibility Service.',
+          'Overlay Permission Required',
+          'Opening the Virtual Power Menu requires Display over other apps permission.',
           [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -174,18 +170,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) 
   };
 
   const handleTestAlert = async () => {
-    await AlertKey.executeAlertAction(config.keys.alert.singleTap as any);
-  };
-
-  const handleTestVolumeDial = async () => {
-    if (!isOverlayActive) {
-      Alert.alert(
-        'Overlay Inactive',
-        'Turn on the Floating Hardware Keys master switch above to launch the rotary dial on screen.'
-      );
-      return;
-    }
-    await FloatingKeys.toggleVolumeDial();
+    await AlertKey.executeAlertAction(config.keys.alert.singleTap as any, {
+      soundType: config.keys.alert.alertSound,
+      phoneNumber: config.keys.alert.emergencyNumber,
+      packageName: config.keys.alert.customAppPackage,
+    });
   };
 
   return (

@@ -14,7 +14,6 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import com.key.accessibility.KeyAccessibilityService
 import com.key.receivers.AdminReceiver
 
 class PermissionModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
@@ -91,30 +90,6 @@ class PermissionModule(reactContext: ReactApplicationContext) : ReactContextBase
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("REMOVE_ADMIN_ERROR", e.message, e)
-        }
-    }
-
-    @ReactMethod
-    fun checkAccessibilityStatus(promise: Promise) {
-        try {
-            val isRunning = KeyAccessibilityService.isRunning
-            promise.resolve(isRunning)
-        } catch (e: Exception) {
-            promise.reject("ACCESSIBILITY_ERROR", e.message, e)
-        }
-    }
-
-    @ReactMethod
-    fun openAccessibilitySettings(promise: Promise) {
-        try {
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val context = reactApplicationContext.currentActivity ?: reactApplicationContext
-            context.startActivity(intent)
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("SETTINGS_ERROR", e.message, e)
         }
     }
 
@@ -200,12 +175,19 @@ class PermissionModule(reactContext: ReactApplicationContext) : ReactContextBase
     fun requestIgnoreBatteryOptimization(promise: Promise) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:${reactApplicationContext.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
                 val context = reactApplicationContext.currentActivity ?: reactApplicationContext
-                context.startActivity(intent)
+                try {
+                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:${reactApplicationContext.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                } catch (_: Exception) {
+                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallback)
+                }
                 promise.resolve(true)
             } else {
                 promise.resolve(true)
@@ -220,7 +202,6 @@ class PermissionModule(reactContext: ReactApplicationContext) : ReactContextBase
         try {
             val adminComponent = AdminReceiver.getComponentName(reactApplicationContext)
             val hasAdmin = devicePolicyManager.isAdminActive(adminComponent)
-            val hasAccessibility = KeyAccessibilityService.isRunning
             val hasOverlay = Settings.canDrawOverlays(reactApplicationContext)
             val hasDnd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 notificationManager.isNotificationPolicyAccessGranted
@@ -237,7 +218,6 @@ class PermissionModule(reactContext: ReactApplicationContext) : ReactContextBase
             val map = Arguments.createMap().apply {
                 putBoolean("overlay", hasOverlay)
                 putBoolean("deviceAdmin", hasAdmin)
-                putBoolean("accessibility", hasAccessibility)
                 putBoolean("notificationPolicy", hasDnd)
                 putBoolean("notifications", hasNotification)
                 putBoolean("batteryOptimizationIgnored", isBatteryOptimized)

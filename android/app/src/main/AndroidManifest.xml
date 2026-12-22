@@ -29,6 +29,9 @@
     <!-- Wake lock for brief key interaction if needed -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Battery optimization exemption request -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Query packages for launching apps from Alert key -->
     <queries>
         <intent>
@@ -73,20 +76,7 @@
           android:value="Floating hardware key overlay accessible system-wide to control power, volume, and accessibility" />
       </service>
 
-      <!-- Accessibility service for Power Menu and Lock Screen global actions -->
-      <service
-        android:name=".accessibility.KeyAccessibilityService"
-        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-        android:exported="true">
-        <intent-filter>
-            <action android:name="android.accessibilityservice.AccessibilityService" />
-        </intent-filter>
-        <meta-data
-            android:name="android.accessibilityservice"
-            android:resource="@xml/accessibility_service_config" />
-      </service>
-
-      <!-- Device Admin receiver for native screen locking -->
+      <!-- Device Admin receiver for native screen locking (Accessibility-free) -->
       <receiver
         android:name=".receivers.AdminReceiver"
         android:permission="android.permission.BIND_DEVICE_ADMIN"

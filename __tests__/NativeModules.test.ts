@@ -52,7 +52,7 @@ describe('Native Modules JavaScript Bridges', () => {
   test('Permissions queries all system permission flags', async () => {
     const perms = await Permissions.getAllPermissionsStatus();
     expect(perms.overlay).toBe(true);
-    expect(perms.accessibility).toBe(true);
     expect(perms.deviceAdmin).toBe(true);
+    expect(perms.notificationPolicy).toBe(true);
   });
 });

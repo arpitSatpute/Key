@@ -141,9 +141,9 @@ object KeyPreferences {
         return root.toString()
     }
 
-    fun updateKeyPosition(context: Context, keyId: String, edge: String, posYPercent: Float) {
+    fun updateKeyPosition(context: Context, keyId: String, edge: String, posYPercent: Float): String? {
         val currentJson = getConfigJson(context)
-        try {
+        return try {
             val root = JSONObject(currentJson)
             val keys = root.optJSONObject("keys") ?: JSONObject()
             val keyObj = keys.optJSONObject(keyId) ?: JSONObject()
@@ -151,9 +151,12 @@ object KeyPreferences {
             keyObj.put("posYPercent", posYPercent.toDouble())
             keys.put(keyId, keyObj)
             root.put("keys", keys)
-            saveConfigJson(context, root.toString())
+            val updated = root.toString()
+            saveConfigJson(context, updated)
+            updated
         } catch (e: Exception) {
             e.printStackTrace()
+            null
         }
     }
 }

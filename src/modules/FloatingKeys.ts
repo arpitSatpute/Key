@@ -1,4 +1,4 @@
-import { NativeModules } from 'react-native';
+import { NativeEventEmitter, NativeModules } from 'react-native';
 import { OverlayConfig } from '../types';
 
 const { FloatingKeyModule } = NativeModules;
@@ -49,7 +49,7 @@ export const FloatingKeys = {
     if (!FloatingKeyModule?.getOverlayConfiguration) return null;
     try {
       const raw = await FloatingKeyModule.getOverlayConfiguration();
-      return JSON.parse(raw);
+      return raw ? JSON.parse(raw) : null;
     } catch (e) {
       console.warn('Failed to parse overlay configuration', e);
       return null;
@@ -60,10 +60,35 @@ export const FloatingKeys = {
     if (!FloatingKeyModule?.resetOverlayConfiguration) return null;
     try {
       const raw = await FloatingKeyModule.resetOverlayConfiguration();
-      return JSON.parse(raw);
+      return raw ? JSON.parse(raw) : null;
     } catch (e) {
       console.warn('Failed to parse reset overlay configuration', e);
       return null;
     }
+  },
+
+  getBootAutoStartEnabled: async (): Promise<boolean> => {
+    if (!FloatingKeyModule?.getBootAutoStartEnabled) return true;
+    return FloatingKeyModule.getBootAutoStartEnabled();
+  },
+
+  setBootAutoStartEnabled: async (enabled: boolean): Promise<boolean> => {
+    if (!FloatingKeyModule?.setBootAutoStartEnabled) return enabled;
+    return FloatingKeyModule.setBootAutoStartEnabled(enabled);
+  },
+
+  subscribeToConfigChanges: (callback: (config: OverlayConfig) => void): (() => void) => {
+    if (!FloatingKeyModule) return () => {};
+    const emitter = new NativeEventEmitter(FloatingKeyModule);
+    const subscription = emitter.addListener('onOverlayConfigChanged', (raw: unknown) => {
+      try {
+        if (typeof raw === 'string' && raw.length > 0) {
+          callback(JSON.parse(raw));
+        }
+      } catch (e) {
+        console.warn('Failed to parse onOverlayConfigChanged payload', e);
+      }
+    });
+    return () => subscription.remove();
   },
 };

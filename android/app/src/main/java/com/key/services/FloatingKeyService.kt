@@ -15,8 +15,8 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.key.MainActivity
-import com.key.R
 import com.key.hardware.KeyActionDispatcher
+import com.key.modules.FloatingKeyModule
 import com.key.overlay.FloatingKeyManager
 import com.key.preferences.KeyPreferences
 import org.json.JSONObject
@@ -35,9 +35,13 @@ class FloatingKeyService : Service() {
         const val ACTION_HIDE = "com.key.action.HIDE"
         const val ACTION_UPDATE_CONFIG = "com.key.action.UPDATE_CONFIG"
         const val ACTION_TOGGLE_VOLUME_DIAL = "com.key.action.TOGGLE_VOLUME_DIAL"
+        const val ACTION_OPEN_POWER_MENU = "com.key.action.OPEN_POWER_MENU"
 
+        @Volatile
         var isRunning = false
             private set
+
+        @Volatile
         var instance: FloatingKeyService? = null
             private set
     }
@@ -49,7 +53,9 @@ class FloatingKeyService : Service() {
         super.onCreate()
         instance = this
         actionDispatcher = KeyActionDispatcher(this)
-        floatingKeyManager = FloatingKeyManager(this, actionDispatcher)
+        floatingKeyManager = FloatingKeyManager(this, actionDispatcher) { updatedJson ->
+            FloatingKeyModule.emitConfigUpdated(updatedJson)
+        }
         createNotificationChannel()
     }
 
@@ -64,46 +70,65 @@ class FloatingKeyService : Service() {
             }
 
             ACTION_TOGGLE_VISIBILITY -> {
-                floatingKeyManager?.toggleVisibility()
+                if (isRunning) {
+                    floatingKeyManager?.toggleVisibility()
+                }
             }
 
             ACTION_SHOW -> {
-                floatingKeyManager?.show()
+                if (isRunning) {
+                    floatingKeyManager?.show()
+                }
             }
 
             ACTION_TOGGLE_VOLUME_DIAL -> {
-                floatingKeyManager?.toggleVolumeDial()
+                if (isRunning) {
+                    floatingKeyManager?.toggleVolumeDial()
+                }
+            }
+
+            ACTION_OPEN_POWER_MENU -> {
+                if (isRunning) {
+                    floatingKeyManager?.showPowerMenu()
+                }
             }
 
             ACTION_HIDE -> {
-                floatingKeyManager?.hide()
+                if (isRunning) {
+                    floatingKeyManager?.hide()
+                }
             }
 
             ACTION_UPDATE_CONFIG -> {
-                val configStr = intent?.getStringExtra("config") ?: KeyPreferences.getConfigJson(this)
-                try {
-                    val json = JSONObject(configStr)
-                    floatingKeyManager?.updateConfiguration(json)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to parse update config JSON", e)
+                if (isRunning) {
+                    val configStr = intent?.getStringExtra("config") ?: KeyPreferences.getConfigJson(this)
+                    try {
+                        val json = JSONObject(configStr)
+                        floatingKeyManager?.updateConfiguration(json)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to parse update config JSON", e)
+                    }
                 }
             }
 
             ACTION_START -> {
+                // Must call startForeground first when started via startForegroundService on Android 8+
+                startForegroundWithNotification()
+
                 if (!Settings.canDrawOverlays(this)) {
                     Log.w(TAG, "Cannot start overlay: SYSTEM_ALERT_WINDOW not granted")
-                    stopSelf()
+                    KeyPreferences.setOverlayEnabled(this, false)
+                    stopForegroundService()
                     return START_NOT_STICKY
                 }
 
-                startForegroundWithNotification()
                 floatingKeyManager?.attachOverlay()
                 isRunning = true
                 KeyPreferences.setOverlayEnabled(this, true)
             }
         }
 
-        return START_STICKY
+        return if (isRunning) START_STICKY else START_NOT_STICKY
     }
 
     private fun startForegroundWithNotification() {
@@ -173,7 +198,15 @@ class FloatingKeyService : Service() {
     }
 
     fun updateConfig(config: JSONObject) {
-        floatingKeyManager?.updateConfiguration(config)
+        if (isRunning) {
+            floatingKeyManager?.updateConfiguration(config)
+        }
+    }
+
+    fun showPowerMenu() {
+        if (isRunning) {
+            floatingKeyManager?.showPowerMenu()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -200,4 +233,3 @@ class FloatingKeyService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
-

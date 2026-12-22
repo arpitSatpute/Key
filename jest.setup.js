@@ -12,7 +12,6 @@ NativeModules.PowerKeyModule = {
   openPowerMenu: jest.fn().mockResolvedValue(true),
   getPowerCapabilities: jest.fn().mockResolvedValue({
     hasDeviceAdmin: true,
-    hasAccessibility: true,
     canLockScreen: true,
     canOpenPowerMenu: true,
     androidVersion: 34,
@@ -51,8 +50,6 @@ NativeModules.PermissionModule = {
   checkDeviceAdminStatus: jest.fn().mockResolvedValue(true),
   requestDeviceAdmin: jest.fn().mockResolvedValue(true),
   removeDeviceAdmin: jest.fn().mockResolvedValue(true),
-  checkAccessibilityStatus: jest.fn().mockResolvedValue(true),
-  openAccessibilitySettings: jest.fn().mockResolvedValue(true),
   checkNotificationPolicyAccess: jest.fn().mockResolvedValue(true),
   requestNotificationPolicyAccess: jest.fn().mockResolvedValue(true),
   checkNotificationPermission: jest.fn().mockResolvedValue(true),
@@ -62,7 +59,6 @@ NativeModules.PermissionModule = {
   getAllPermissionsStatus: jest.fn().mockResolvedValue({
     overlay: true,
     deviceAdmin: true,
-    accessibility: true,
     notificationPolicy: true,
     notifications: true,
     batteryOptimizationIgnored: true,
@@ -80,4 +76,8 @@ NativeModules.FloatingKeyModule = {
   updateOverlayConfiguration: jest.fn().mockResolvedValue(true),
   getOverlayConfiguration: jest.fn().mockResolvedValue(null),
   resetOverlayConfiguration: jest.fn().mockResolvedValue(null),
+  getBootAutoStartEnabled: jest.fn().mockResolvedValue(true),
+  setBootAutoStartEnabled: jest.fn().mockResolvedValue(true),
+  addListener: jest.fn(),
+  removeListeners: jest.fn(),
 };

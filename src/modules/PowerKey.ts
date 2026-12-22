@@ -24,7 +24,6 @@ export const PowerKey = {
     if (!PowerKeyModule?.getPowerCapabilities) {
       return {
         hasDeviceAdmin: false,
-        hasAccessibility: false,
         canLockScreen: false,
         canOpenPowerMenu: false,
         androidVersion: 30,

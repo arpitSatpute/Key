@@ -14,6 +14,7 @@ export type VolumeAction =
   | 'volume_mute'
   | 'volume_up_continuous'
   | 'volume_down_continuous'
+  | 'volume_dial'
   | 'none';
 
 export type AlertAction =
@@ -73,7 +74,6 @@ export interface OverlayConfig {
 export interface PermissionsStatus {
   overlay: boolean;
   deviceAdmin: boolean;
-  accessibility: boolean;
   notificationPolicy: boolean;
   notifications: boolean;
   batteryOptimizationIgnored: boolean;
@@ -81,7 +81,7 @@ export interface PermissionsStatus {
 
 export interface PowerCapabilities {
   hasDeviceAdmin: boolean;
-  hasAccessibility: boolean;
+  hasAccessibility?: boolean;
   canLockScreen: boolean;
   canOpenPowerMenu: boolean;
   androidVersion: number;

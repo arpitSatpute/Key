@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.media.ToneGenerator
@@ -18,7 +20,6 @@ import android.os.VibratorManager
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import com.key.accessibility.KeyAccessibilityService
 import com.key.receivers.AdminReceiver
 
 class KeyActionDispatcher(private val context: Context) {
@@ -31,10 +32,61 @@ class KeyActionDispatcher(private val context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val devicePolicyManager = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var torchEnabled = false
 
     init {
         createNotificationChannelIfNeeded()
+        registerTorchStateCallback()
+    }
+
+    private fun registerTorchStateCallback() {
+        try {
+            cameraManager?.registerTorchCallback(object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    torchEnabled = enabled
+                }
+            }, mainHandler)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to register torch callback", e)
+        }
+    }
+
+    fun isTorchEnabled(): Boolean = torchEnabled
+
+    fun toggleFlashlight(): Boolean {
+        val mgr = cameraManager
+        if (mgr == null) {
+            showToastOnMain("Flashlight unavailable on this device")
+            return false
+        }
+        return try {
+            val flashCameraId = mgr.cameraIdList.firstOrNull { id ->
+                mgr.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (flashCameraId == null) {
+                showToastOnMain("No camera flash available")
+                return false
+            }
+            val nextState = !torchEnabled
+            mgr.setTorchMode(flashCameraId, nextState)
+            torchEnabled = nextState
+            nextState
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to toggle flashlight", e)
+            showToastOnMain("Camera flash in use or unavailable")
+            false
+        }
+    }
+
+    fun getRingerModeLabel(): String = when (audioManager.ringerMode) {
+        AudioManager.RINGER_MODE_SILENT -> "SILENT"
+        AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
+        else -> "NORMAL"
     }
 
     private fun createNotificationChannelIfNeeded() {
@@ -52,16 +104,7 @@ class KeyActionDispatcher(private val context: Context) {
     }
 
     fun lockScreen(): Boolean {
-        // Attempt 1: Accessibility Service (available on Android 9+ / API 28+)
-        if (KeyAccessibilityService.isRunning) {
-            val locked = KeyAccessibilityService.lockScreen()
-            if (locked) {
-                Log.d(TAG, "Screen locked via AccessibilityService")
-                return true
-            }
-        }
-
-        // Attempt 2: DevicePolicyManager (Device Administrator)
+        // Lock screen natively via DevicePolicyManager (no Accessibility Service required)
         val adminComponent = AdminReceiver.getComponentName(context)
         if (devicePolicyManager.isAdminActive(adminComponent)) {
             try {
@@ -73,26 +116,16 @@ class KeyActionDispatcher(private val context: Context) {
             }
         }
 
-        showToastOnMain("Lock Screen requires Accessibility or Device Admin permission")
-        return false
-    }
-
-    fun openPowerMenu(): Boolean {
-        if (KeyAccessibilityService.isRunning) {
-            val opened = KeyAccessibilityService.openPowerMenu()
-            if (opened) {
-                Log.d(TAG, "Power menu opened via AccessibilityService")
-                return true
-            }
-        }
-        showToastOnMain("Power Menu requires Virtual Key Accessibility Service")
+        showToastOnMain("Enable Device Administrator in Permissions to lock screen")
         return false
     }
 
     fun increaseVolume(streamTypeStr: String = "media", showUi: Boolean = true, step: Int = 1): Int {
         val stream = getStreamType(streamTypeStr)
-        val flags = if (showUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0
-        for (i in 0 until step.coerceAtLeast(1)) {
+        val count = step.coerceAtLeast(1)
+        val finalFlags = if (showUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0
+        for (i in 0 until count) {
+            val flags = if (i == count - 1) finalFlags else 0
             audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, flags)
         }
         return audioManager.getStreamVolume(stream)
@@ -100,8 +133,10 @@ class KeyActionDispatcher(private val context: Context) {
 
     fun decreaseVolume(streamTypeStr: String = "media", showUi: Boolean = true, step: Int = 1): Int {
         val stream = getStreamType(streamTypeStr)
-        val flags = if (showUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0
-        for (i in 0 until step.coerceAtLeast(1)) {
+        val count = step.coerceAtLeast(1)
+        val finalFlags = if (showUi) AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_PLAY_SOUND else 0
+        for (i in 0 until count) {
+            val flags = if (i == count - 1) finalFlags else 0
             audioManager.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, flags)
         }
         return audioManager.getStreamVolume(stream)
@@ -194,8 +229,13 @@ class KeyActionDispatcher(private val context: Context) {
 
     fun toggleVibrate(): Boolean {
         return try {
-            audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-            showToastOnMain("Ringer: Vibrate mode")
+            if (audioManager.ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+                audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                showToastOnMain("Ringer: Normal mode")
+            } else {
+                audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                showToastOnMain("Ringer: Vibrate mode")
+            }
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to toggle vibrate", e)
@@ -210,7 +250,10 @@ class KeyActionDispatcher(private val context: Context) {
                     val toneGen = ToneGenerator(AudioManager.STREAM_ALARM, 100)
                     toneGen.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 400)
                     mainHandler.postDelayed({
-                        toneGen.release()
+                        try {
+                            toneGen.release()
+                        } catch (_: Exception) {
+                        }
                     }, 500)
                 } else {
                     val alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -240,27 +283,29 @@ class KeyActionDispatcher(private val context: Context) {
     }
 
     fun launchApp(packageName: String): Boolean {
-        if (packageName.isEmpty()) return false
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return false
         return try {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
             if (launchIntent != null) {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launchIntent)
                 true
             } else {
-                showToastOnMain("Application not installed: $packageName")
+                showToastOnMain("Application not installed: $pkg")
                 false
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error launching app: $packageName", e)
+            Log.e(TAG, "Error launching app: $pkg", e)
             false
         }
     }
 
     fun triggerEmergencyShortcut(phoneNumber: String = "911"): Boolean {
+        val sanitized = phoneNumber.trim().ifEmpty { "911" }
         return try {
             val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                data = Uri.parse("tel:${phoneNumber.trim()}")
+                data = Uri.parse("tel:$sanitized")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(dialIntent)

@@ -1,11 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
-  Switch,
   Alert,
   Image,
 } from 'react-native';
@@ -15,10 +13,7 @@ import {
   EyeOff,
   Battery,
   ShieldAlert,
-  Info,
-  Terminal,
   Cpu,
-  Layers,
 } from 'lucide-react-native';
 import { Header } from '../components/Header';
 import { SettingRow } from '../components/SettingRow';
@@ -34,8 +29,19 @@ interface GeneralSettingsScreenProps {
 export const GeneralSettingsScreen: React.FC<GeneralSettingsScreenProps> = ({
   navigation,
 }) => {
-  const { isOverlayActive, toggleOverlayService, resetToDefaults } = useKeyStore();
+  const { isOverlayActive, resetToDefaults } = useKeyStore();
   const [autoStartBoot, setAutoStartBoot] = useState(true);
+
+  useEffect(() => {
+    FloatingKeys.getBootAutoStartEnabled().then((enabled) => {
+      setAutoStartBoot(enabled);
+    });
+  }, []);
+
+  const handleToggleBootAutoStart = async (val: boolean) => {
+    setAutoStartBoot(val);
+    await FloatingKeys.setBootAutoStartEnabled(val);
+  };
 
   const handleReset = () => {
     Alert.alert(
@@ -56,6 +62,13 @@ export const GeneralSettingsScreen: React.FC<GeneralSettingsScreenProps> = ({
   };
 
   const handleToggleHide = async () => {
+    if (!isOverlayActive) {
+      Alert.alert(
+        'Overlay Inactive',
+        'Start Floating Hardware Keys on the Dashboard before toggling visibility.'
+      );
+      return;
+    }
     await FloatingKeys.toggleOverlay();
   };
 
@@ -82,7 +95,7 @@ export const GeneralSettingsScreen: React.FC<GeneralSettingsScreenProps> = ({
             description="Automatically restore floating keys after restarting phone"
             type="switch"
             switchValue={autoStartBoot}
-            onSwitchChange={(val) => setAutoStartBoot(val)}
+            onSwitchChange={handleToggleBootAutoStart}
           />
 
           <SettingRow
@@ -126,19 +139,20 @@ export const GeneralSettingsScreen: React.FC<GeneralSettingsScreenProps> = ({
           </Text>
 
           <View style={styles.limitItem}>
-            <Text style={styles.limitHeader}>• Screen Lock:</Text>
+            <Text style={styles.limitHeader}>• Screen Lock (No Accessibility):</Text>
             <Text style={styles.limitBody}>
-              Implemented via DevicePolicyManager (force-lock policy) or
-              AccessibilityService (GLOBAL_ACTION_LOCK_SCREEN on Android 9+).
-              Never bypasses device PIN/biometric authentication.
+              Implemented via DevicePolicyManager (force-lock policy). Never uses
+              Accessibility Service, so banking, payment, and protected apps work
+              without any conflicts.
             </Text>
           </View>
 
           <View style={styles.limitItem}>
-            <Text style={styles.limitHeader}>• Power Menu Dialog:</Text>
+            <Text style={styles.limitHeader}>• Virtual Power Menu:</Text>
             <Text style={styles.limitBody}>
-              Implemented via AccessibilityService (GLOBAL_ACTION_POWER_DIALOG).
-              Non-root applications cannot reboot or shut down the device directly.
+              Provides an on-screen Monochrome Glass Quick Power Menu (Lock Screen,
+              Sound Mode, Flashlight, Volume Dial, Emergency) without requiring the
+              Android Accessibility menu.
             </Text>
           </View>
 

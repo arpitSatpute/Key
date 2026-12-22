@@ -16,10 +16,12 @@ import android.view.animation.DecelerateInterpolator
 import com.key.hardware.KeyActionDispatcher
 import com.key.preferences.KeyPreferences
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 class FloatingKeyManager(
     private val context: Context,
-    private val actionDispatcher: KeyActionDispatcher
+    private val actionDispatcher: KeyActionDispatcher,
+    private val onConfigChangedCallback: ((String) -> Unit)? = null
 ) {
 
     companion object {
@@ -32,13 +34,26 @@ class FloatingKeyManager(
 
     private val keyViews = mutableMapOf<String, IndependentKeyView>()
     private val keyLayoutParams = mutableMapOf<String, WindowManager.LayoutParams>()
+    private val snapAnimators = mutableMapOf<String, ValueAnimator>()
+    private val dragStartOrigins = mutableMapOf<String, Pair<Int, Int>>()
 
-    private var isAttached = false
-    private var isVisible = true
+    private var currentConfig: JSONObject = JSONObject()
+    private var attachedDialKeyId: String? = null
+
+    @Volatile
+    var isAttached = false
+        private set
+
+    @Volatile
+    var isVisible = true
+        private set
 
     // Rotary Volume Dial Overlay attached directly to the active volume button
     private var volumeDialView: VolumeDialView? = null
     private var dialLayoutParams: WindowManager.LayoutParams? = null
+
+    // Accessibility-Free Virtual Power Menu Overlay
+    private var powerMenuView: PowerMenuOverlayView? = null
 
     private var screenWidth = 0
     private var screenHeight = 0
@@ -47,21 +62,35 @@ class FloatingKeyManager(
         updateScreenDimensions()
     }
 
-    fun attachOverlay() {
-        if (isAttached) return
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
 
-        mainHandler.post {
+    fun attachOverlay() {
+        runOnMain {
+            if (isAttached) {
+                Log.d(TAG, "Overlay already attached; skipping duplicate attach")
+                return@runOnMain
+            }
+
             try {
+                // Defensive cleanup in case any residual views exist
+                removeAllViewsInternal()
                 updateScreenDimensions()
 
                 val configString = KeyPreferences.getConfigJson(context)
                 val config = JSONObject(configString)
+                currentConfig = config
                 val keysObj = config.optJSONObject("keys") ?: JSONObject()
 
                 for (keyId in ALL_KEY_IDS) {
                     val keyData = keysObj.optJSONObject(keyId) ?: JSONObject()
                     if (keyData.optBoolean("enabled", true)) {
-                        createAndAddKeyView(keyId, keyData)
+                        createAndAddKeyView(keyId, keyData, config)
                     }
                 }
 
@@ -70,28 +99,45 @@ class FloatingKeyManager(
                 Log.d(TAG, "All independent virtual keys attached successfully (${keyViews.size} active)")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to attach independent virtual keys overlay", e)
+                removeAllViewsInternal()
+                isAttached = false
             }
         }
     }
 
-    private fun createAndAddKeyView(keyId: String, keyData: JSONObject) {
-        val listener = object : IndependentKeyView.DragListener {
-            override fun onMove(id: String, deltaX: Float, deltaY: Float, rawX: Float, rawY: Float) {
-                val lp = keyLayoutParams[id] ?: return
-                val view = keyViews[id] ?: return
+    private fun createAndAddKeyView(keyId: String, keyData: JSONObject, globalConfig: JSONObject) {
+        // Ensure no duplicate window view can ever exist for the same keyId
+        removeSingleKeyView(keyId)
 
-                lp.x = (lp.x + deltaX.toInt()).coerceIn(0, (screenWidth - view.keyWidthPx).coerceAtLeast(0))
-                lp.y = (lp.y + deltaY.toInt()).coerceIn(0, (screenHeight - view.keyHeightPx).coerceAtLeast(0))
+        val listener = object : IndependentKeyView.DragListener {
+            override fun onDragStart(keyId: String) {
+                snapAnimators.remove(keyId)?.cancel()
+                val lp = keyLayoutParams[keyId] ?: return
+                dragStartOrigins[keyId] = lp.x to lp.y
+            }
+
+            override fun onMove(keyId: String, totalDeltaX: Float, totalDeltaY: Float, rawX: Float, rawY: Float) {
+                val lp = keyLayoutParams[keyId] ?: return
+                val view = keyViews[keyId] ?: return
+                val origin = dragStartOrigins[keyId] ?: (lp.x to lp.y)
+
+                lp.x = (origin.first + totalDeltaX).roundToInt()
+                    .coerceIn(0, (screenWidth - view.keyWidthPx).coerceAtLeast(0))
+                lp.y = (origin.second + totalDeltaY).roundToInt()
+                    .coerceIn(0, (screenHeight - view.keyHeightPx).coerceAtLeast(0))
 
                 try {
-                    windowManager.updateViewLayout(view, lp)
+                    if (view.isAttachedToWindow) {
+                        windowManager.updateViewLayout(view, lp)
+                    }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error moving key $id", e)
+                    Log.e(TAG, "Error moving key $keyId", e)
                 }
             }
 
-            override fun onDragEnd(id: String, rawX: Float, rawY: Float) {
-                snapKeyToNearestEdge(id, rawX, rawY)
+            override fun onDragEnd(keyId: String, rawX: Float, rawY: Float) {
+                dragStartOrigins.remove(keyId)
+                snapKeyToNearestEdge(keyId, rawX)
             }
         }
 
@@ -100,9 +146,16 @@ class FloatingKeyManager(
             actionDispatcher = actionDispatcher,
             keyId = keyId,
             keyData = keyData,
+            globalConfig = globalConfig,
             dragListener = listener,
-            onOpenVolumeDial = { id, edge, yPx ->
-                showVolumeDialAttachedToKey(id, edge, yPx)
+            onOpenVolumeDial = { id, edge, toggleIfOpen ->
+                showVolumeDialAttachedToKey(id, edge, toggleIfOpen)
+            },
+            onOpenPowerMenu = {
+                showPowerMenu()
+            },
+            onVolumeAdjusted = {
+                volumeDialView?.refreshFromSystem()
             }
         )
 
@@ -129,21 +182,24 @@ class FloatingKeyManager(
         val defaultY = getDefaultYPercent(keyId)
         val posYPercent = keyData.optDouble("posYPercent", defaultY.toDouble()).toFloat()
 
-        lp.x = if (edge == "left") 0 else (screenWidth - keyView.keyWidthPx)
+        lp.x = if (edge == "left") 0 else (screenWidth - keyView.keyWidthPx).coerceAtLeast(0)
         val availableH = (screenHeight - keyView.keyHeightPx).coerceAtLeast(0)
-        lp.y = (availableH * posYPercent).toInt().coerceIn(0, availableH)
+        lp.y = (availableH * posYPercent).roundToInt().coerceIn(0, availableH)
 
+        keyView.visibility = if (isVisible) View.VISIBLE else View.GONE
         windowManager.addView(keyView, lp)
         keyViews[keyId] = keyView
         keyLayoutParams[keyId] = lp
     }
 
-    private fun snapKeyToNearestEdge(keyId: String, rawX: Float, rawY: Float) {
+    private fun snapKeyToNearestEdge(keyId: String, rawX: Float) {
         val lp = keyLayoutParams[keyId] ?: return
         val view = keyViews[keyId] ?: return
 
-        val isLeft = rawX < (screenWidth / 2)
-        val targetX = if (isLeft) 0 else (screenWidth - view.keyWidthPx)
+        snapAnimators.remove(keyId)?.cancel()
+
+        val isLeft = rawX < (screenWidth / 2f)
+        val targetX = if (isLeft) 0 else (screenWidth - view.keyWidthPx).coerceAtLeast(0)
         val targetY = lp.y.coerceIn(0, (screenHeight - view.keyHeightPx).coerceAtLeast(0))
 
         val startX = lp.x
@@ -155,12 +211,15 @@ class FloatingKeyManager(
                 lp.x = value
                 lp.y = targetY
                 try {
-                    windowManager.updateViewLayout(view, lp)
+                    if (view.isAttachedToWindow) {
+                        windowManager.updateViewLayout(view, lp)
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error animating snap for $keyId", e)
                 }
             }
         }
+        snapAnimators[keyId] = anim
         anim.start()
 
         val newEdge = if (isLeft) "left" else "right"
@@ -169,22 +228,57 @@ class FloatingKeyManager(
         val availableH = (screenHeight - view.keyHeightPx).coerceAtLeast(1)
         val newYPercent = (targetY.toFloat() / availableH.toFloat()).coerceIn(0.05f, 0.95f)
 
-        KeyPreferences.updateKeyPosition(context, keyId, newEdge, newYPercent)
+        // Update in-memory config & SharedPreferences
+        val updatedJson = KeyPreferences.updateKeyPosition(context, keyId, newEdge, newYPercent)
+        if (updatedJson != null) {
+            try {
+                currentConfig = JSONObject(updatedJson)
+                onConfigChangedCallback?.invoke(updatedJson)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update in-memory config after snap", e)
+            }
+        }
+
+        // Keep attached volume dial synchronized if open on this key
+        if (volumeDialView != null && attachedDialKeyId == keyId) {
+            repositionVolumeDial(keyId, newEdge)
+        }
+
         Log.d(TAG, "Key $keyId snapped to $newEdge at yPercent=$newYPercent")
     }
 
-    private fun showVolumeDialAttachedToKey(keyId: String, edge: String, yPx: Int) {
-        mainHandler.post {
-            if (volumeDialView != null) {
-                dismissVolumeDial()
-                return@post
+    private fun getConfiguredStreamForKey(keyId: String): String {
+        val keysObj = currentConfig.optJSONObject("keys")
+        val keyObj = keysObj?.optJSONObject(keyId)
+        return keyObj?.optString("stream", "media") ?: "media"
+    }
+
+    private fun showVolumeDialAttachedToKey(keyId: String, edge: String, toggleIfOpen: Boolean) {
+        runOnMain {
+            if (!isAttached) return@runOnMain
+
+            val existingDial = volumeDialView
+            if (existingDial != null) {
+                if (toggleIfOpen && attachedDialKeyId == keyId) {
+                    dismissVolumeDial()
+                    return@runOnMain
+                }
+                // Update existing dial in place (no flicker or accidental close on consecutive taps)
+                attachedDialKeyId = keyId
+                existingDial.setEdge(edge)
+                existingDial.setStream(getConfiguredStreamForKey(keyId))
+                existingDial.setAppearance(
+                    currentConfig.optBoolean("hapticFeedback", true),
+                    currentConfig.optDouble("opacity", 0.9).toFloat()
+                )
+                repositionVolumeDial(keyId, edge)
+                return@runOnMain
             }
 
             try {
                 updateScreenDimensions()
-                // Edge Arc / Semi-Circle Jog Wheel docked flush to bezel
                 val dialWidthPx = dpToPx(105f).toInt()
-                val dialHeightPx = dpToPx(185f).toInt()
+                val dialHeightPx = dpToPx(212f).toInt()
 
                 val lpType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -199,7 +293,8 @@ class FloatingKeyManager(
                     lpType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
@@ -208,28 +303,35 @@ class FloatingKeyManager(
                 val volKeyView = keyViews[keyId]
                 val keyLp = keyLayoutParams[keyId]
                 val keyHeight = volKeyView?.keyHeightPx ?: dpToPx(50f).toInt()
-                val keyY = keyLp?.y ?: yPx
+                val keyY = keyLp?.y ?: (screenHeight / 3)
 
-                // Dock dial flush to phone edge bezel where the volume key is located
                 dialLp.x = if (edge == "right") {
-                    screenWidth - dialWidthPx
+                    (screenWidth - dialWidthPx).coerceAtLeast(0)
                 } else {
                     0
                 }
 
                 val centerTargetY = keyY + keyHeight / 2
+                val marginPx = dpToPx(16f).toInt()
                 dialLp.y = (centerTargetY - dialHeightPx / 2).coerceIn(
-                    dpToPx(24f).toInt(),
-                    (screenHeight - dialHeightPx - dpToPx(24f).toInt()).coerceAtLeast(0)
+                    marginPx,
+                    (screenHeight - dialHeightPx - marginPx).coerceAtLeast(marginPx)
                 )
 
-                val dial = VolumeDialView(context, actionDispatcher, edge = edge) {
+                val dial = VolumeDialView(
+                    context = context,
+                    actionDispatcher = actionDispatcher,
+                    edge = edge,
+                    hapticEnabled = currentConfig.optBoolean("hapticFeedback", true),
+                    overlayOpacity = currentConfig.optDouble("opacity", 0.9).toFloat()
+                ) {
                     dismissVolumeDial()
                 }
-                dial.setStream("media")
+                dial.setStream(getConfiguredStreamForKey(keyId))
 
                 this.dialLayoutParams = dialLp
                 this.volumeDialView = dial
+                this.attachedDialKeyId = keyId
 
                 windowManager.addView(dial, dialLp)
                 Log.d(TAG, "Volume Dial attached directly to $keyId at x=${dialLp.x}, y=${dialLp.y}")
@@ -239,22 +341,41 @@ class FloatingKeyManager(
         }
     }
 
+    private fun repositionVolumeDial(keyId: String, edge: String) {
+        val dial = volumeDialView ?: return
+        val dialLp = dialLayoutParams ?: return
+        val volKeyView = keyViews[keyId]
+        val keyLp = keyLayoutParams[keyId]
+        val keyHeight = volKeyView?.keyHeightPx ?: dpToPx(50f).toInt()
+        val keyY = keyLp?.y ?: (screenHeight / 3)
+
+        dialLp.x = if (edge == "right") {
+            (screenWidth - dialLp.width).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val centerTargetY = keyY + keyHeight / 2
+        val marginPx = dpToPx(16f).toInt()
+        dialLp.y = (centerTargetY - dialLp.height / 2).coerceIn(
+            marginPx,
+            (screenHeight - dialLp.height - marginPx).coerceAtLeast(marginPx)
+        )
+
+        try {
+            if (dial.isAttachedToWindow) {
+                windowManager.updateViewLayout(dial, dialLp)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error repositioning volume dial", e)
+        }
+    }
+
     fun detachOverlay() {
-        if (!isAttached) return
+        runOnMain {
+            if (!isAttached && keyViews.isEmpty() && volumeDialView == null) return@runOnMain
 
-        mainHandler.post {
             try {
-                dismissVolumeDial()
-
-                for ((_, view) in keyViews) {
-                    try {
-                        windowManager.removeView(view)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error removing key view", e)
-                    }
-                }
-                keyViews.clear()
-                keyLayoutParams.clear()
+                removeAllViewsInternal()
                 isAttached = false
                 Log.d(TAG, "All independent virtual keys detached")
             } catch (e: Exception) {
@@ -263,8 +384,45 @@ class FloatingKeyManager(
         }
     }
 
+    private fun removeAllViewsInternal() {
+        dismissVolumeDialInternal()
+        dismissPowerMenuInternal()
+        for ((_, anim) in snapAnimators) {
+            anim.cancel()
+        }
+        snapAnimators.clear()
+        dragStartOrigins.clear()
+
+        for ((_, view) in keyViews) {
+            try {
+                if (view.isAttachedToWindow) {
+                    windowManager.removeView(view)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error removing key view", e)
+            }
+        }
+        keyViews.clear()
+        keyLayoutParams.clear()
+    }
+
+    private fun removeSingleKeyView(keyId: String) {
+        snapAnimators.remove(keyId)?.cancel()
+        dragStartOrigins.remove(keyId)
+        keyLayoutParams.remove(keyId)
+        keyViews.remove(keyId)?.let { existing ->
+            try {
+                if (existing.isAttachedToWindow) {
+                    windowManager.removeView(existing)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error removing existing key view $keyId", e)
+            }
+        }
+    }
+
     fun show() {
-        mainHandler.post {
+        runOnMain {
             for ((_, view) in keyViews) {
                 view.visibility = View.VISIBLE
             }
@@ -273,8 +431,9 @@ class FloatingKeyManager(
     }
 
     fun hide() {
-        mainHandler.post {
-            dismissVolumeDial()
+        runOnMain {
+            dismissVolumeDialInternal()
+            dismissPowerMenuInternal()
             for ((_, view) in keyViews) {
                 view.visibility = View.GONE
             }
@@ -292,36 +451,143 @@ class FloatingKeyManager(
     }
 
     fun toggleVolumeDial() {
-        mainHandler.post {
+        runOnMain {
+            if (!isAttached) return@runOnMain
             if (volumeDialView != null) {
-                dismissVolumeDial()
+                dismissVolumeDialInternal()
             } else {
-                // Attach to volume_up or volume_down if available
-                val targetKey = if (keyViews.containsKey("volume_up")) "volume_up" else "volume_down"
-                val lp = keyLayoutParams[targetKey]
+                val targetKey = when {
+                    keyViews.containsKey("volume_up") -> "volume_up"
+                    keyViews.containsKey("volume_down") -> "volume_down"
+                    else -> "volume_up"
+                }
                 val view = keyViews[targetKey]
-                val edge = view?.edge ?: "right"
-                val y = lp?.y ?: (screenHeight / 3)
-                showVolumeDialAttachedToKey(targetKey, edge, y)
+                val edge = view?.edge ?: getKeyEdgeFromConfig(targetKey)
+                showVolumeDialAttachedToKey(targetKey, edge, toggleIfOpen = false)
             }
+        }
+    }
+
+    private fun getKeyEdgeFromConfig(keyId: String): String {
+        val keysObj = currentConfig.optJSONObject("keys")
+        val keyObj = keysObj?.optJSONObject(keyId)
+        return keyObj?.optString("edge", "right") ?: "right"
+    }
+
+    fun showPowerMenu() {
+        runOnMain {
+            if (powerMenuView != null) {
+                dismissPowerMenuInternal()
+                return@runOnMain
+            }
+            try {
+                updateScreenDimensions()
+                dismissVolumeDialInternal()
+
+                val menuWidth = dpToPx(248f).toInt().coerceAtMost((screenWidth * 0.82f).toInt())
+                val lpType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+
+                val menuLp = WindowManager.LayoutParams(
+                    menuWidth,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    lpType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.CENTER
+                }
+
+                val alertObj = currentConfig.optJSONObject("keys")?.optJSONObject("alert")
+                val emergencyNum = alertObj?.optString("emergencyNumber", "911") ?: "911"
+                val haptic = currentConfig.optBoolean("hapticFeedback", true)
+
+                val menu = PowerMenuOverlayView(
+                    context = context,
+                    actionDispatcher = actionDispatcher,
+                    emergencyNumber = emergencyNum,
+                    hapticEnabled = haptic,
+                    onOpenVolumeDial = {
+                        val targetKey = if (keyViews.containsKey("volume_up")) "volume_up" else "volume_down"
+                        val view = keyViews[targetKey]
+                        val edge = view?.edge ?: getKeyEdgeFromConfig(targetKey)
+                        showVolumeDialAttachedToKey(targetKey, edge, toggleIfOpen = false)
+                    },
+                    onClose = {
+                        dismissPowerMenu()
+                    }
+                )
+                powerMenuView = menu
+                windowManager.addView(menu, menuLp)
+                Log.d(TAG, "Virtual Power Menu displayed")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error displaying Virtual Power Menu", e)
+            }
+        }
+    }
+
+    private fun dismissPowerMenu() {
+        runOnMain {
+            dismissPowerMenuInternal()
+        }
+    }
+
+    private fun dismissPowerMenuInternal() {
+        try {
+            powerMenuView?.let { view ->
+                if (view.isAttachedToWindow) {
+                    windowManager.removeView(view)
+                }
+                powerMenuView = null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error removing Virtual Power Menu", e)
+            powerMenuView = null
         }
     }
 
     private fun dismissVolumeDial() {
+        runOnMain {
+            dismissVolumeDialInternal()
+        }
+    }
+
+    private fun dismissVolumeDialInternal() {
         try {
             volumeDialView?.let { view ->
-                windowManager.removeView(view)
+                if (view.isAttachedToWindow) {
+                    windowManager.removeView(view)
+                }
                 volumeDialView = null
                 dialLayoutParams = null
+                attachedDialKeyId = null
                 Log.d(TAG, "Volume Dial dismissed")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error removing Volume Dial", e)
+            volumeDialView = null
+            dialLayoutParams = null
+            attachedDialKeyId = null
         }
     }
 
     fun updateConfiguration(configJson: JSONObject) {
-        mainHandler.post {
+        runOnMain {
+            currentConfig = configJson
+
+            // CRITICAL: Do NOT add overlay views if the overlay service is not attached/active!
+            // Preferences are already persisted by FloatingKeyModule; attachOverlay() will read them on start.
+            if (!isAttached) {
+                Log.d(TAG, "Overlay not attached; config cached without creating orphan views")
+                return@runOnMain
+            }
+
             try {
                 updateScreenDimensions()
                 val keysObj = configJson.optJSONObject("keys") ?: JSONObject()
@@ -335,34 +601,51 @@ class FloatingKeyManager(
                         val existingLp = keyLayoutParams[keyId]
 
                         if (existingView != null && existingLp != null) {
-                            existingView.applyData(keyData)
+                            snapAnimators.remove(keyId)?.cancel()
+                            existingView.applyData(keyData, configJson)
 
                             val edge = keyData.optString("edge", existingView.edge)
                             val posYPercent = keyData.optDouble("posYPercent", getDefaultYPercent(keyId).toDouble()).toFloat()
 
                             existingView.setEdge(edge)
-                            existingLp.x = if (edge == "left") 0 else (screenWidth - existingView.keyWidthPx)
+                            existingLp.width = existingView.keyWidthPx
+                            existingLp.height = existingView.keyHeightPx
+                            existingLp.x = if (edge == "left") 0 else (screenWidth - existingView.keyWidthPx).coerceAtLeast(0)
                             val availableH = (screenHeight - existingView.keyHeightPx).coerceAtLeast(0)
-                            existingLp.y = (availableH * posYPercent).toInt().coerceIn(0, availableH)
+                            existingLp.y = (availableH * posYPercent).roundToInt().coerceIn(0, availableH)
 
-                            windowManager.updateViewLayout(existingView, existingLp)
+                            if (existingView.isAttachedToWindow) {
+                                windowManager.updateViewLayout(existingView, existingLp)
+                            }
                         } else {
-                            createAndAddKeyView(keyId, keyData)
+                            createAndAddKeyView(keyId, keyData, configJson)
                         }
                     } else {
-                        // Key disabled; remove view if present
-                        val existingView = keyViews.remove(keyId)
-                        keyLayoutParams.remove(keyId)
-                        if (existingView != null) {
-                            try {
-                                windowManager.removeView(existingView)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error removing disabled key $keyId", e)
-                            }
+                        removeSingleKeyView(keyId)
+                        if (attachedDialKeyId == keyId) {
+                            dismissVolumeDialInternal()
                         }
                     }
                 }
-                Log.d(TAG, "Independent keys updated with new configuration (${keyViews.size} active)")
+
+                // Update dial appearance/stream if currently visible
+                val dialKeyId = attachedDialKeyId
+                if (volumeDialView != null && dialKeyId != null) {
+                    val keyView = keyViews[dialKeyId]
+                    if (keyView != null) {
+                        volumeDialView?.setEdge(keyView.edge)
+                        volumeDialView?.setStream(getConfiguredStreamForKey(dialKeyId))
+                        volumeDialView?.setAppearance(
+                            configJson.optBoolean("hapticFeedback", true),
+                            configJson.optDouble("opacity", 0.9).toFloat()
+                        )
+                        repositionVolumeDial(dialKeyId, keyView.edge)
+                    } else {
+                        dismissVolumeDialInternal()
+                    }
+                }
+
+                Log.d(TAG, "Independent keys updated in-place (${keyViews.size} active)")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to apply configuration update", e)
             }
@@ -370,15 +653,30 @@ class FloatingKeyManager(
     }
 
     fun onConfigurationChanged() {
-        updateScreenDimensions()
-        for ((keyId, lp) in keyLayoutParams) {
-            val view = keyViews[keyId] ?: continue
-            val edge = view.edge
-            lp.x = if (edge == "left") 0 else (screenWidth - view.keyWidthPx)
-            try {
-                windowManager.updateViewLayout(view, lp)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error updating layout on configuration change", e)
+        runOnMain {
+            if (!isAttached) return@runOnMain
+            updateScreenDimensions()
+            dismissVolumeDialInternal()
+            dismissPowerMenuInternal()
+
+            val keysObj = currentConfig.optJSONObject("keys") ?: JSONObject()
+            for ((keyId, lp) in keyLayoutParams) {
+                val view = keyViews[keyId] ?: continue
+                val keyData = keysObj.optJSONObject(keyId) ?: JSONObject()
+                val edge = view.edge
+                val posYPercent = keyData.optDouble("posYPercent", getDefaultYPercent(keyId).toDouble()).toFloat()
+
+                lp.x = if (edge == "left") 0 else (screenWidth - view.keyWidthPx).coerceAtLeast(0)
+                val availableH = (screenHeight - view.keyHeightPx).coerceAtLeast(0)
+                lp.y = (availableH * posYPercent).roundToInt().coerceIn(0, availableH)
+
+                try {
+                    if (view.isAttachedToWindow) {
+                        windowManager.updateViewLayout(view, lp)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error updating layout on configuration change", e)
+                }
             }
         }
     }

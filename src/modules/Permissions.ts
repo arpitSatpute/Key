@@ -29,16 +29,6 @@ export const Permissions = {
     return PermissionModule.removeDeviceAdmin();
   },
 
-  checkAccessibilityStatus: async (): Promise<boolean> => {
-    if (!PermissionModule?.checkAccessibilityStatus) return false;
-    return PermissionModule.checkAccessibilityStatus();
-  },
-
-  openAccessibilitySettings: async (): Promise<boolean> => {
-    if (!PermissionModule?.openAccessibilitySettings) return false;
-    return PermissionModule.openAccessibilitySettings();
-  },
-
   checkNotificationPolicyAccess: async (): Promise<boolean> => {
     if (!PermissionModule?.checkNotificationPolicyAccess) return false;
     return PermissionModule.checkNotificationPolicyAccess();
@@ -74,7 +64,6 @@ export const Permissions = {
       return {
         overlay: false,
         deviceAdmin: false,
-        accessibility: false,
         notificationPolicy: false,
         notifications: false,
         batteryOptimizationIgnored: false,
